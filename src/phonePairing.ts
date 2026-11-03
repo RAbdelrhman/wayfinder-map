@@ -75,6 +75,15 @@ export class PhonePairingStore {
     });
   }
 
+  /** Why a code was refused: `used` and `expired` only for the current code, so a wrong guess learns nothing. */
+  rejection(code: string): Promise<'used' | 'expired' | 'invalid'> {
+    return this.transaction(data => {
+      if (!data.code || !equal(code.toUpperCase(), data.code.hash)) return 'invalid';
+      if (data.code.usedBy) return 'used';
+      return data.code.expiresAt <= this.now() ? 'expired' : 'invalid';
+    });
+  }
+
   authenticate(token: string): Promise<PairedPhone | null> {
     return this.transaction(data => {
       const phone = data.phones.find(candidate => equal(token, candidate.tokenHash));

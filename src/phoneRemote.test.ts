@@ -17,7 +17,7 @@ async function fixture() {
   const start = vi.fn(async () => ({ status: 200, body: { threadId: 'thread-1' } }));
   const watch = vi.fn(async () => ({ session: { threadId: 'thread-1', messages: ['Started', 'Finished'], status: 'completed' } }));
   const catalogRead = vi.fn(async (_fresh?: boolean) => catalog);
-  const server = phoneRemoteServer({ pairing, catalog: catalogRead, start, watch });
+  const server = phoneRemoteServer({ pairing, catalog: catalogRead, start, watch, name: () => 'RAMON-PC', tiers: () => ({ mid: { instanceId: 'codex', model: 'exact', effort: { id: 'reasoningEffort', value: 'medium' } } }) });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   cleanups.push(() => new Promise<void>((resolve, reject) => { server.closeAllConnections(); server.close(error => error ? reject(error) : resolve()); }));
   const url = `http://127.0.0.1:${(server.address() as Exclude<ReturnType<Server['address']>, string | null>).port}`;
@@ -35,7 +35,7 @@ async function fixture() {
 
 it('test client pairs, reads exact catalog, starts, watches history and unpairs', async () => {
   const f = await fixture();
-  expect(await (await f.request('/v1/models', 'GET', undefined, f.paired.token)).json()).toEqual(f.catalog);
+  expect(await (await f.request('/v1/models', 'GET', undefined, f.paired.token)).json()).toEqual({ ...f.catalog, tiers: { mid: f.input.model } });
   expect(await (await f.request('/v1/start', 'POST', f.input, f.paired.token)).json()).toEqual({ threadId: 'thread-1' });
   expect(f.start).toHaveBeenCalledWith(f.paired.phone.id, f.input);
   expect(f.catalogRead).toHaveBeenLastCalledWith(true);
@@ -58,11 +58,21 @@ it('rejects unpaired and revoked requests, browser origins and desktop routes', 
 
 it('rejects a consumed code and a disappeared model or changed effort without fallback', async () => {
   const f = await fixture();
-  expect((await f.request('/v1/pair', 'POST', { code: f.code.code, name: 'Other', model: 'iOS' })).status).toBe(401);
+  const reused = await f.request('/v1/pair', 'POST', { code: f.code.code, name: 'Other', model: 'iOS' });
+  expect(reused.status).toBe(401);
+  expect(await reused.json()).toMatchObject({ reason: 'used' });
   const model = f.catalog.providers[0]!.models[0]!;
   model.effort!.options = [];
   expect((await f.request('/v1/start', 'POST', f.input, f.paired.token)).status).toBe(409);
   f.catalog.providers[0]!.models = [];
   expect((await f.request('/v1/start', 'POST', f.input, f.paired.token)).status).toBe(409);
   expect(f.start).not.toHaveBeenCalled();
+}, 30_000);
+
+it('names the desktop without a token, and says only that a wrong code is invalid', async () => {
+  const f = await fixture();
+  expect(await (await f.request('/v1/desktop')).json()).toEqual({ name: 'RAMON-PC' });
+  const wrong = await f.request('/v1/pair', 'POST', { code: 'WRNG-CODE', name: 'Other', model: 'iOS' });
+  expect(wrong.status).toBe(401);
+  expect(await wrong.json()).toMatchObject({ reason: 'invalid' });
 }, 30_000);

@@ -1,9 +1,10 @@
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
+import { hostname } from 'node:os';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { PhonePairingStore } from './phonePairing.js';
 import { findModel, parseModelChoice } from './models.js';
-import type { ModelCatalog, ModelChoice } from './models.js';
+import type { ModelCatalog, ModelChoice, Tier } from './models.js';
 
 export interface PhoneStart {
   requestId: string;
@@ -17,6 +18,10 @@ export interface PhoneRemoteDependencies {
   catalog: (fresh?: boolean) => Promise<ModelCatalog>;
   start: (phoneId: string, request: PhoneStart) => Promise<{ status: number; body: unknown }>;
   watch: (repo: string, map: number, ticket: number) => Promise<unknown>;
+  /** Settings → Tasks' tier models, sent beside the catalog as the phone's tier defaults. */
+  tiers?: () => Partial<Record<Tier, ModelChoice>>;
+  /** The desktop's name, shown on the phone before it pairs. */
+  name?: () => string;
 }
 function json(response: ServerResponse, status: number, body: unknown): void {
   response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -46,6 +51,10 @@ export function phoneRemoteServer(deps: PhoneRemoteDependencies) {
     void (async () => {
       if (request.headers.origin !== undefined) { json(response, 403, { error: 'Browser origins are not accepted.' }); return; }
       const url = new URL(request.url ?? '/', 'http://phone.invalid');
+      // Unauthenticated: lets a phone name the desktop on its "Pair with …?" check before it sends a code.
+      if (url.pathname === '/v1/desktop' && request.method === 'GET') {
+        json(response, 200, { name: (deps.name ?? hostname)() }); return;
+      }
       if (url.pathname === '/v1/pair' && request.method === 'POST') {
         if (Date.now() - failureWindow > 60_000) { failures = 0; failureWindow = Date.now(); }
         if (failures >= 10) { json(response, 429, { error: 'Try pairing again in a minute.' }); return; }
@@ -54,7 +63,7 @@ export function phoneRemoteServer(deps: PhoneRemoteDependencies) {
         // Reserve an attempt before awaiting the store so concurrent guesses share the limit.
         failures++;
         const paired = await deps.pairing.pair(input.code, input.name, input.model);
-        json(response, paired ? 200 : 401, paired ?? { error: 'Invalid or expired code.' });
+        json(response, paired ? 200 : 401, paired ?? { error: 'Invalid or expired code.', reason: await deps.pairing.rejection(input.code) });
         return;
       }
       const authorization = request.headers.authorization;
@@ -66,7 +75,7 @@ export function phoneRemoteServer(deps: PhoneRemoteDependencies) {
         json(response, 200, { unpaired: true }); return;
       }
       if (url.pathname === '/v1/models' && request.method === 'GET') {
-        json(response, 200, await deps.catalog()); return;
+        json(response, 200, { ...(await deps.catalog()), tiers: deps.tiers?.() ?? {} }); return;
       }
       if (url.pathname === '/v1/start' && request.method === 'POST') {
         const input = await body(request);

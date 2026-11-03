@@ -16,6 +16,8 @@ export const themes = {
     stateFailed: '#b42318',
     stateFrontier: '#0ca30c',
     stateBlocked: '#fab219',
+    handoffWorking: '#1d5fa8',
+    handoffPrReady: '#087008',
   },
   dark: {
     surface: '#1a1a19',
@@ -33,6 +35,8 @@ export const themes = {
     stateFailed: '#ff8782',
     stateFrontier: '#0ca30c',
     stateBlocked: '#fab219',
+    handoffWorking: '#7fb3ff',
+    handoffPrReady: '#58d66a',
   },
 };
 

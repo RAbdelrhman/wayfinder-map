@@ -28,6 +28,18 @@ describe('phone pairing authorization', { timeout: 30_000 }, () => {
     await store.revoke(paired.phone.id);
     expect(await restarted.reserveStart(paired.phone.id, 'another', 'fingerprint')).toMatchObject({ status: 401 });
   });
+  it('says why the current code was refused, and nothing about other codes', async () => {
+    const { store, advance } = await fixture();
+    const first = await store.createCode();
+    expect(await store.rejection('WRNG-CODE')).toBe('invalid');
+    expect(await store.rejection(first.code)).toBe('invalid');
+    advance(5 * 60_000);
+    expect(await store.rejection(first.code.toLowerCase())).toBe('expired');
+    const second = await store.createCode();
+    expect(await store.pair(second.code, 'Phone', 'Android')).not.toBeNull();
+    expect(await store.rejection(second.code)).toBe('used');
+    expect(await store.rejection(first.code)).toBe('invalid');
+  });
   it('pairs immediately once, stores only hashes, survives restart and revokes', async () => {
     const { store, file } = await fixture();
     const { code, expiresAt } = await store.createCode();

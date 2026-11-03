@@ -22,6 +22,7 @@ import {
 } from './components';
 import { routeRef } from './MapScreen';
 import { Markdown } from './Markdown';
+import { StartDock } from '../desktop/StartDock';
 import { isMapDetail, isTicketDetail } from './validate';
 
 export function TicketScreen() {
@@ -268,6 +269,13 @@ export function TicketScreen() {
           </>
         ) : null}
       </ResourceBody>
+      {ticket && mapNumber && parentKey ? (
+        <StartDock
+          ticket={{ repo: ref.repo, map: mapNumber, ticket: ticket.number, title: ticket.title }}
+          state={ticket.state}
+          blockers={ticket.openBlockers}
+        />
+      ) : null}
     </Page>
   );
 }

@@ -919,6 +919,7 @@ export async function startServer({
   const phones = new PhoneConnection({
     pairing: phonePairing,
     catalog: async (fresh = false) => t3.models(await detect(), fresh),
+    tiers: () => autoMaps.tierModels(),
     start: async (phoneId, input) => {
       const fingerprint = phoneStartFingerprint(input);
       const previous = await phonePairing.reserveStart(phoneId, input.requestId, fingerprint);

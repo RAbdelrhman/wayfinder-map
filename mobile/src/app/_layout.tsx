@@ -4,6 +4,8 @@ import { useIncomingShare } from 'expo-sharing';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../auth/AuthProvider';
+import { DesktopProvider } from '../desktop/DesktopProvider';
+import { DesktopToast } from '../desktop/Toast';
 import { BrowseProvider } from '../maps/BrowseProvider';
 
 function Navigation() {
@@ -39,6 +41,14 @@ function Navigation() {
         <Stack.Screen name="canvas" />
         <Stack.Screen name="public-maps" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="desktop" />
+        <Stack.Screen name="model" />
+        <Stack.Screen name="pair" />
+        <Stack.Screen name="pair-scan" />
+        <Stack.Screen name="pair-code" />
+        <Stack.Screen name="pair-confirm" />
+        <Stack.Screen name="paired" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="pair-error" />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="signin" />
@@ -49,7 +59,10 @@ function Navigation() {
   );
   return signedIn ? (
     <BrowseProvider key={state.session.login} session={state.session}>
-      {stack}
+      <DesktopProvider>
+        {stack}
+        <DesktopToast />
+      </DesktopProvider>
     </BrowseProvider>
   ) : (
     stack

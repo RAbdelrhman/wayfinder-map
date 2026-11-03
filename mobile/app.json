@@ -10,7 +10,8 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.abdelrhr.wayfinder",
-      "associatedDomains": ["applinks:wayfinder-links-pearl.vercel.app"]
+      "associatedDomains": ["applinks:wayfinder-links-pearl.vercel.app"],
+      "infoPlist": { "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true } }
     },
     "android": {
       "versionCode": 12,
@@ -41,7 +42,9 @@
       "expo-secure-store",
       "expo-router",
       "./plugins/withSharedSources",
-      ["expo-sharing", { "android": { "enabled": true, "singleShareMimeTypes": ["text/plain"] }, "ios": { "enabled": true, "activationRule": { "supportsText": true, "supportsWebURLWithMaxCount": 1 } } }]
+      ["expo-sharing", { "android": { "enabled": true, "singleShareMimeTypes": ["text/plain"] }, "ios": { "enabled": true, "activationRule": { "supportsText": true, "supportsWebURLWithMaxCount": 1 } } }],
+      ["expo-camera", { "cameraPermission": "Wayfinder uses the camera to scan your desktop's pairing code.", "microphonePermission": false, "recordAudioAndroid": false }],
+      ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }]
     ]
   }
 }
