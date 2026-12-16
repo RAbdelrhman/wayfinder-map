@@ -1,0 +1,371 @@
+/* The viewer chrome comes from src/ui/styles.css (.vw-*, .cf-*). This file only lays the mock out
+   inside one page and styles the sample prototype ("sx-") that the picker hit-tests. */
+
+body.viz-root {
+  overflow: hidden;
+}
+
+.mk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh;
+  background: var(--plane);
+}
+
+/* ---------- mock-only strip ---------- */
+.mk-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 12px;
+  border-bottom: 1px dashed var(--baseline);
+  background: var(--plane);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+.mk-name {
+  flex: none;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.mk-say {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mk-lbl {
+  flex: none;
+  color: var(--text-muted);
+}
+.mk-seg {
+  flex: none;
+  padding: 2px;
+}
+.mk-seg .seg {
+  padding: 2px 10px;
+  font-size: 12.5px;
+}
+.mk-clear {
+  flex: none;
+  padding: 3px 10px;
+  font-size: 12.5px;
+}
+.mk-seg .seg:focus-visible,
+.mk-clear:focus-visible,
+.cf-toolrow .ghost:focus-visible,
+.cf-toggle:focus-visible {
+  outline: 2px solid var(--state-claimed);
+  outline-offset: 2px;
+}
+
+/* ---------- the viewer, placed in the page instead of over the app ---------- */
+.mk-vw.vw {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+}
+.mk-vw .vw-stage {
+  min-height: 0;
+}
+.mk-vw .vw-bar {
+  overflow: hidden;
+}
+.mk-vw .vw-canvas {
+  height: 100%;
+}
+.mk-vw .cf-toggle {
+  height: 32px;
+}
+
+/* Tab targets: the real viewer's .cf-target, plus a tab stop that can show the stepped outline. */
+.mk-vw .cf-target.is-stepped span {
+  display: none;
+}
+
+/* ---------- B: the path in the note popover ---------- */
+.mk-path {
+  display: grid;
+  gap: 4px;
+}
+.mk-path-cap {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.mk-path ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mk-path li {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.mk-path li + li::before {
+  content: '›';
+  padding: 0 2px;
+  color: var(--text-muted);
+}
+.mk-path button {
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--accent-text);
+  font-size: 12.5px;
+}
+.mk-path button:hover {
+  background: var(--wash);
+  text-decoration: underline;
+}
+.mk-path button[aria-current='true'] {
+  border-color: var(--accent-fill);
+  background: color-mix(in srgb, var(--accent-fill) 10%, transparent);
+  color: var(--text-primary);
+  font-weight: 650;
+  text-decoration: none;
+}
+.mk-path button:focus-visible {
+  outline: 2px solid var(--state-claimed);
+  outline-offset: 1px;
+}
+.cf-pop .cf-pop-foot .iconbtn:focus-visible,
+.cf-pop .primary:focus-visible {
+  outline: 2px solid var(--state-claimed);
+  outline-offset: 2px;
+}
+.mk-vw .cf-pop {
+  width: 300px;
+}
+.mk-vw .cf-pop.has-path {
+  width: 340px;
+}
+.cf-hint kbd.mk-arrow {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 18px;
+}
+
+/* ---------- the sample prototype ---------- */
+.sx {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  align-content: start;
+  gap: 20px 24px;
+  padding: 26px 40px;
+  overflow: hidden;
+  background: var(--plane);
+  color: var(--text-primary);
+  font-size: 14px;
+}
+.sx-top {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: var(--surface-1);
+  box-shadow: 0 0 0 1px var(--hairline);
+}
+.sx-heads {
+  display: grid;
+  gap: 2px;
+}
+.sx-h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.2;
+}
+.sx-lede {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.sx-card {
+  align-self: start;
+  padding: 16px 18px 18px;
+  border-radius: 12px;
+  background: var(--surface-1);
+  box-shadow: 0 0 0 1px var(--hairline);
+}
+.sx-label {
+  margin: 0 0 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.sx-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sx-list li {
+  display: block;
+}
+.sx-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 20px;
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--plane);
+  color: inherit;
+  text-align: left;
+}
+.sx-row:hover {
+  background: var(--wash);
+}
+.sx-row-ic {
+  grid-row: 1 / 3;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent-fill) 14%, transparent);
+  color: var(--accent-text);
+}
+.sx-row-title {
+  justify-self: start;
+  font-weight: 650;
+}
+.sx-row-sub {
+  justify-self: start;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+.sx-row-go {
+  grid-column: 3;
+  grid-row: 1 / 3;
+  color: var(--text-muted);
+}
+.sx-h2 {
+  margin: 0 0 8px;
+  font-size: 17px;
+  line-height: 1.3;
+}
+.sx-p {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+.sx-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.sx-actions.is-end {
+  justify-content: flex-end;
+}
+.sx-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 9px;
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.sx-btn:hover {
+  background: var(--wash);
+}
+.sx-btn.is-primary {
+  border-color: transparent;
+  background: var(--accent-fill);
+  color: #fff;
+}
+.sx-btn.is-danger {
+  color: var(--state-failed);
+}
+.sx-btn.is-danger-solid {
+  border-color: transparent;
+  background: #b42318;
+  color: #fff;
+}
+.sx-btn:focus-visible,
+.sx-row:focus-visible {
+  outline: 2px solid var(--state-claimed);
+  outline-offset: 2px;
+}
+.sx-ic {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sx-btn.is-primary .sx-ic {
+  fill: currentColor;
+}
+.sx-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  background: rgba(11, 11, 11, 0.45);
+}
+.sx-backdrop[hidden] {
+  display: none;
+}
+.sx-dialog {
+  width: min(440px, calc(100% - 48px));
+  padding: 20px 22px;
+  border-radius: 14px;
+  background: var(--surface-1);
+  box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--hairline);
+}
+
+/* Narrow page: a single column so the sample still reads. */
+@media (max-width: 860px) {
+  .sx {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    padding: 16px 16px 72px;
+    overflow: auto;
+  }
+  .mk-vw .cf-hint {
+    display: block;
+    left: 16px;
+    right: 16px;
+    border-radius: 14px;
+    line-height: 1.8;
+    text-align: center;
+    white-space: normal;
+    transform: none;
+  }
+  .mk-vw .cf-hint .i {
+    margin-right: 6px;
+  }
+  .mk-say {
+    display: none;
+  }
+}

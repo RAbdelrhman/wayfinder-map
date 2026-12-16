@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Select element: stepping to the parent</title>
+    <link rel="stylesheet" href="../../../src/ui/styles.css" />
+    <link rel="stylesheet" href="picker.css" />
+  </head>
+  <body class="viz-root">
+    <div class="mk" id="app">
+      <!-- Mock-only strip: says which option this is and lets you open the sample dialog. Not product UI. -->
+      <div class="mk-strip" role="region" aria-label="About this mock">
+        <b class="mk-name" id="mk-name"></b>
+        <span class="mk-say">Mock picker inside this page. Try it in Present view with Wayfinder's own Select element tool off.</span>
+        <span class="topbar-spacer"></span>
+        <span class="mk-lbl" id="mk-sample-lbl">Sample</span>
+        <div class="segmented mk-seg" role="group" aria-labelledby="mk-sample-lbl">
+          <button type="button" class="seg is-on" data-sample="screen" aria-pressed="true">Screen</button>
+          <button type="button" class="seg" data-sample="dialog" aria-pressed="false">Dialog open</button>
+        </div>
+        <button type="button" class="ghost mk-clear" data-clear>Clear marks</button>
+      </div>
+
+      <section class="vw is-a mk-vw" aria-labelledby="vw-title">
+        <div>
+          <div class="vw-bar is-a">
+            <button type="button" class="ghost vw-close" data-inert aria-label="Close the canvas"><span data-ic="close"></span><span class="vw-lbl">Close</span><kbd>Esc</kbd></button>
+            <span class="vw-title" id="vw-title"><span data-ic="beaker"></span><span class="vw-title-t">Sessions prototype</span></span>
+            <span class="vw-sep"></span>
+            <button type="button" class="ghost" data-inert aria-label="Canvas page: Screens">Screens<span data-ic="chevron"></span></button>
+            <div class="segmented vw-options" role="group" aria-label="Show the board, or open one option full size">
+              <button type="button" class="seg" data-inert aria-pressed="false">Board</button>
+              <button type="button" class="seg is-on" data-inert aria-pressed="true">1</button>
+              <button type="button" class="seg" data-inert aria-pressed="false">2</button>
+            </div>
+            <span class="vw-optname">List and summary</span>
+            <span class="topbar-spacer"></span>
+            <button type="button" class="ghost cf-toggle" data-inert aria-pressed="false" title="Feedback panel (F)"><span data-ic="panel"></span><span class="vw-lbl">Feedback</span><span class="badge cf-badge" id="mk-count" hidden></span><kbd>F</kbd></button>
+            <button type="button" class="iconbtn" data-inert aria-label="Load the newest round"><span data-ic="refresh"></span></button>
+            <button type="button" class="iconbtn" data-inert aria-label="Open the branch on GitHub"><span data-ic="external"></span></button>
+            <div class="segmented vw-sizes" role="group" aria-label="Canvas size">
+              <button type="button" class="seg is-on" data-inert aria-pressed="true" aria-label="Full window"><span data-ic="full"></span></button>
+              <button type="button" class="seg" data-inert aria-pressed="false" aria-label="Side pane"><span data-ic="pane"></span></button>
+              <button type="button" class="seg" data-inert aria-pressed="false" aria-label="Floating window"><span data-ic="float"></span></button>
+            </div>
+          </div>
+          <div class="cf-toolrow" role="toolbar" aria-label="Annotate">
+            <div class="segmented cf-toolgroup" role="group" aria-label="Feedback tools">
+              <button type="button" class="seg" data-inert="Pin is not part of this mock" aria-pressed="false" aria-keyshortcuts="P" title="Pin (P)"><span data-ic="pin"></span><span class="vw-lbl">Pin</span><kbd>P</kbd></button>
+              <button type="button" class="seg" id="tool-element" aria-pressed="false" aria-keyshortcuts="E" title="Select element (E)"><span data-ic="cursor"></span><span class="vw-lbl">Select element</span><kbd>E</kbd></button>
+              <button type="button" class="seg" data-inert="Color picker is not part of this mock" aria-pressed="false" aria-keyshortcuts="C" title="Color picker (C)"><span data-ic="drop"></span><span class="vw-lbl">Color picker</span><kbd>C</kbd></button>
+              <button type="button" class="seg" data-inert="Note is not part of this mock" aria-keyshortcuts="N" title="Note (N)"><span data-ic="note"></span><span class="vw-lbl">Note</span><kbd>N</kbd></button>
+            </div>
+            <span class="topbar-spacer"></span>
+            <button type="button" class="ghost cf-shortcuts" data-inert title="Change these keys in Settings › Keyboard shortcuts"><span data-ic="keys"></span>Shortcuts</button>
+          </div>
+        </div>
+
+        <div class="vw-stage">
+          <div class="vw-canvas" id="canvas">
+            <!-- The prototype being reviewed. The picker hit-tests this DOM. -->
+            <div class="sx" id="sample" data-part="screen">
+              <header class="sx-top" data-part="topbar">
+                <div class="sx-heads" data-part="group">
+                  <h1 class="sx-h1" data-part="heading">Sessions</h1>
+                  <p class="sx-lede" data-part="paragraph">Project Atlas · 12 sessions this week</p>
+                </div>
+                <button type="button" class="sx-btn is-primary" data-part="button" data-sx="start"><svg class="sx-ic" data-part="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" /></svg><span data-part="text">Start session</span></button>
+              </header>
+
+              <section class="sx-card sx-history" data-part="card" aria-labelledby="sx-hist">
+                <h2 class="sx-label" id="sx-hist" data-part="label">Session history</h2>
+                <ul class="sx-list" data-part="list" aria-labelledby="sx-hist">
+                  <li><button type="button" class="sx-row" data-part="row" data-sx="row"><svg class="sx-ic sx-row-ic" data-part="icon" viewBox="-7 -7 38 38" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7" /></svg><span class="sx-row-title" data-part="title">Fix login redirect</span><span class="sx-row-sub" data-part="subtitle">Today · 14 min · 3 files changed</span><svg class="sx-ic sx-row-go" data-part="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button></li>
+                  <li><button type="button" class="sx-row" data-part="row" data-sx="row"><svg class="sx-ic sx-row-ic" data-part="icon" viewBox="-7 -7 38 38" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7" /></svg><span class="sx-row-title" data-part="title">Add CSV export</span><span class="sx-row-sub" data-part="subtitle">Yesterday · 42 min · 7 files changed</span><svg class="sx-ic sx-row-go" data-part="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button></li>
+                  <li><button type="button" class="sx-row" data-part="row" data-sx="row"><svg class="sx-ic sx-row-ic" data-part="icon" viewBox="-7 -7 38 38" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7" /></svg><span class="sx-row-title" data-part="title">Tidy settings page</span><span class="sx-row-sub" data-part="subtitle">Monday · 9 min · 2 files changed</span><svg class="sx-ic sx-row-go" data-part="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button></li>
+                  <li><button type="button" class="sx-row" data-part="row" data-sx="row"><svg class="sx-ic sx-row-ic" data-part="icon" viewBox="-7 -7 38 38" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7" /></svg><span class="sx-row-title" data-part="title">Upgrade test runner</span><span class="sx-row-sub" data-part="subtitle">Sunday · 26 min · 11 files changed</span><svg class="sx-ic sx-row-go" data-part="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button></li>
+                </ul>
+              </section>
+
+              <article class="sx-card sx-summary" data-part="card">
+                <h2 class="sx-h2" data-part="heading">Weekly summary</h2>
+                <p class="sx-p" data-part="paragraph">You ran 12 sessions over 4 hours. Most of the time went to the login flow and the export. Two sessions ended without a pull request.</p>
+                <div class="sx-actions" data-part="group">
+                  <button type="button" class="sx-btn" data-part="button" data-sx="export"><svg class="sx-ic" data-part="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg><span data-part="text">Export report</span></button>
+                  <button type="button" class="sx-btn is-danger" data-part="button" data-sx="open-dialog"><svg class="sx-ic" data-part="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg><span data-part="text">Delete session…</span></button>
+                </div>
+              </article>
+
+              <div class="sx-backdrop" id="sx-backdrop" data-part="backdrop" hidden>
+                <div class="sx-dialog" role="dialog" aria-modal="false" aria-labelledby="sx-dlg-h" data-part="dialog">
+                  <h2 class="sx-h2" id="sx-dlg-h" data-part="heading">Delete “Fix login redirect”?</h2>
+                  <p class="sx-p" data-part="paragraph">Its transcript and the record of its 3 changed files are removed. The pull request stays on GitHub.</p>
+                  <div class="sx-actions is-end" data-part="group">
+                    <button type="button" class="sx-btn" data-part="button" data-sx="close-dialog"><span data-part="text">Cancel</span></button>
+                    <button type="button" class="sx-btn is-danger-solid" data-part="button" data-sx="close-dialog"><svg class="sx-ic" data-part="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg><span data-part="text">Delete session</span></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="cf-layer" id="marks"></div>
+            <div class="cf-poplayer" id="pops"></div>
+          </div>
+        </div>
+      </section>
+      <div class="cf-live" id="live" role="status" aria-live="polite"></div>
+    </div>
+    <script src="../../canvas/kit/kit.js"></script>
+    <script src="picker.js"></script>
+  </body>
+</html>
