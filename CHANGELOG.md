@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.29](https://github.com/RAbdelrhman/wayfinder-map/compare/v0.2.28...v0.2.29) (2026-12-17)
+
+
+### Features
+
+* step the canvas element outline out and back with the Up and Down arrows ([#393](https://github.com/RAbdelrhman/wayfinder-map/issues/393)) ([#398](https://github.com/RAbdelrhman/wayfinder-map/issues/398)) ([5baebca](https://github.com/RAbdelrhman/wayfinder-map/commit/5baebcae6339859d211fb0bb4a00c799135a744a))
+
+
+### Bug Fixes
+
+* **desktop:** let app pages write the clipboard so Copy buttons work ([#395](https://github.com/RAbdelrhman/wayfinder-map/issues/395)) ([9011fd9](https://github.com/RAbdelrhman/wayfinder-map/commit/9011fd99fb66ce0e52f946bcc5ce79282458952b))
+* keep a handled Escape inside its canvas option ([#401](https://github.com/RAbdelrhman/wayfinder-map/issues/401)) ([e355b87](https://github.com/RAbdelrhman/wayfinder-map/commit/e355b87d22a4525d77dae2c7bc7cfe7cca0b9c75))
+* pick the exact element under the pointer in the canvas, and save what the outline shows ([#394](https://github.com/RAbdelrhman/wayfinder-map/issues/394)) ([cd49666](https://github.com/RAbdelrhman/wayfinder-map/commit/cd49666e4e4ab000400d06c095eb251071f8138b))
+* re-read a stale map before a ticket or canvas link opens it ([#396](https://github.com/RAbdelrhman/wayfinder-map/issues/396)) ([600519c](https://github.com/RAbdelrhman/wayfinder-map/commit/600519cb990216a97d9d4e644d58a252ee52e2bf))
+* send canvas notes to the T3 Code thread the ticket's issue is linked to ([#397](https://github.com/RAbdelrhman/wayfinder-map/issues/397)) ([3d9de5e](https://github.com/RAbdelrhman/wayfinder-map/commit/3d9de5ecde674072239cdfb24fe810f0b42164a7))
+
 ## [0.2.28](https://github.com/RAbdelrhman/wayfinder-map/compare/v0.2.27...v0.2.28) (2026-11-07)
 
 
