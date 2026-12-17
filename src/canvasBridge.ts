@@ -142,57 +142,83 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
   const CONTROL = 'button, a, label, summary, select, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"]';
   const BOX = /^(SECTION|ARTICLE|ASIDE|NAV|HEADER|FOOTER|MAIN|FORM|DIALOG|LI|DIV|FIELDSET)$/;
   /**
-   * A name a person would use (its label, its short text, or "<heading> card" for a box with a heading),
-   * and the element picked: a labelled control or short text is picked whole, not the icon or span inside it.
+   * The exact part under the pointer. An ancestor may name it but never replaces it, with two exceptions that are
+   * still one part: an icon is picked whole, and an inline icon or label inside a control means the control.
    */
-  const describe = (start: Element | null): { name: string; element: Element } | null => {
+  const pick = (start: Element | null): Element | null => {
     if (!start || start === document.body || start === document.documentElement) return null;
-    // A field is itself, named as its label or placeholder names it.
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(start.tagName)) {
-      const labels = (start as HTMLInputElement).labels;
-      const label = start.getAttribute('aria-label') ?? (labels?.length ? labels[0]?.textContent : null) ?? start.closest('label')?.textContent ?? start.getAttribute('placeholder');
-      return { name: label?.trim() ? clip(label) : start.tagName.toLowerCase(), element: start };
+    if (/^(input|textarea|select)$/.test(start.localName)) return start;
+    // The outermost drawing; HTML inside a foreignObject is not a piece of it.
+    let svg: Element | null = null;
+    for (let node: Element | null = start; node && (node === start || node.localName !== 'foreignObject'); node = node.parentElement)
+      if (node.localName === 'svg') svg = node;
+    let part = start;
+    if (svg) {
+      // A document without layout reports 0 by 0, which counts as an icon. A large unlabelled drawing keeps the shape clicked.
+      const box = svg.getBoundingClientRect();
+      const labelled = svg.matches('[role="img"], [aria-label], [aria-labelledby]') || [...svg.children].some((child) => child.localName === 'title');
+      if ((box.width <= 64 && box.height <= 64) || labelled) part = svg;
     }
-    // A click on a control's icon or label means the control. A block inside it (a row built as one button) stays itself.
-    let control = start.closest(CONTROL);
-    for (let node: Element | null = start; control && node && node !== control; node = node.parentElement)
+    // A block inside a control (a row built as one button) stays itself.
+    let control = part.closest(CONTROL);
+    for (let node: Element | null = part; control && node && node !== control; node = node.parentElement)
       // An empty display is a document without layout: nothing there says the part is a block.
       if (!/^(inline|contents|$)/.test(getComputedStyle(node).display)) control = null;
-    if (control) {
-      const label = control.getAttribute('aria-label') ?? control.getAttribute('title');
-      const text = (control.textContent ?? '').trim();
-      return { name: label?.trim() ? clip(label) : text ? clip(text) : control.tagName.toLowerCase(), element: control };
-    }
-    for (let node: Element | null = start; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
-      const label = node.getAttribute('aria-label') ?? node.getAttribute('title') ?? node.getAttribute('alt');
-      if (label?.trim()) return { name: clip(label), element: node };
-      const text = (node.textContent ?? '').trim();
-      if (text && text.length <= 40 && LEAF.test(node.tagName)) return { name: clip(text), element: node };
-      // Words clicked on are what was picked (a paragraph, a title), not the card around them.
-      if (node === start && [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent?.trim())) return { name: clip(text), element: node };
-      const heading = BOX.test(node.tagName) ? node.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]') : null;
-      if (heading?.textContent?.trim()) {
-        const kind = /^(DIV|LI|ARTICLE)$/.test(node.tagName) ? 'card' : node.tagName.toLowerCase();
-        const box = clip(`${heading.textContent} ${kind}`);
-        // The card names an unnamed part of it, but the part is still what was picked.
-        return { name: node === start ? box : `${start.tagName.toLowerCase()} in ${box}`, element: start };
-      }
-    }
-    return { name: start.tagName.toLowerCase(), element: start };
+    return control ?? part;
   };
-  const nameOf = (start: Element | null): string | null => describe(start)?.name ?? null;
-  const selectorOf = (start: Element): string => {
+  const labelOf = (el: Element): string | null => {
+    const by = (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
+    const title = el.localName === 'svg' ? [...el.children].find((child) => child.localName === 'title')?.textContent : null;
+    const label = [el.getAttribute('aria-label'), by, el.getAttribute('title'), el.getAttribute('alt'), title].find((value) => value?.trim());
+    return label ? clip(label) : null;
+  };
+  const shortText = (el: Element): string | null => {
+    const text = (el.textContent ?? '').trim();
+    return text && text.length <= 40 && LEAF.test(el.tagName) ? clip(text) : null;
+  };
+  const boxName = (el: Element): string | null => {
+    const heading = BOX.test(el.tagName) ? el.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]') : null;
+    return heading?.textContent?.trim() ? clip(`${heading.textContent} ${/^(DIV|LI|ARTICLE)$/.test(el.tagName) ? 'card' : el.localName}`) : null;
+  };
+  /** A name a person would use for exactly this element: its label, its text, "<heading> card", or "<kind> in <where>". */
+  const nameOf = (el: Element): string => {
+    // A field is named as its label or placeholder names it.
+    if (/^(input|textarea|select)$/.test(el.localName)) {
+      const labels = (el as HTMLInputElement).labels;
+      const label = el.getAttribute('aria-label') ?? (labels?.length ? labels[0]?.textContent : null) ?? el.closest('label')?.textContent ?? el.getAttribute('placeholder');
+      return label?.trim() ? clip(label) : el.localName;
+    }
+    const text = (el.textContent ?? '').trim();
+    const own = labelOf(el) ?? (text && el.matches(CONTROL) ? clip(text) : null) ?? shortText(el);
+    if (own) return own;
+    // Words clicked on are what was picked (a paragraph, a title), not the card around them.
+    if ([...el.childNodes].some((child) => child.nodeType === 3 && child.textContent?.trim())) return clip(text);
+    const box = boxName(el);
+    if (box) return box;
+    // Clipped apart, so a long context never cuts off what kind of part this is.
+    const kind = clip(el.localName + (el.classList[0] ? `.${el.classList[0]}` : ''));
+    for (let node = el.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      const where = labelOf(node) ?? shortText(node) ?? boxName(node);
+      if (where) return `${kind} in ${where}`;
+    }
+    return kind;
+  };
+  /** The longest selector the viewer accepts. A longer one is not sent: the element is then found by its point. */
+  const MAX_SELECTOR = 2000;
+  const selectorOf = (start: Element): string | null => {
     const parts: string[] = [];
     for (let node: Element | null = start; node && node !== document.documentElement; node = node.parentElement) {
       if (node.id && document.querySelectorAll('#' + CSS.escape(node.id)).length === 1) {
         parts.unshift('#' + CSS.escape(node.id));
         break;
       }
-      const tag = node.tagName;
-      const same = node.parentElement ? [...node.parentElement.children].filter((child) => child.tagName === tag) : [];
-      parts.unshift(tag.toLowerCase() + (same.length > 1 ? `:nth-of-type(${String(same.indexOf(node) + 1)})` : ''));
+      // localName keeps SVG's camelCase (foreignObject, clipPath), which type selectors match case-sensitively.
+      const { localName: tag, namespaceURI: ns } = node;
+      const same = node.parentElement ? [...node.parentElement.children].filter((child) => child.localName === tag && child.namespaceURI === ns) : [];
+      parts.unshift(CSS.escape(tag) + (same.length > 1 ? `:nth-of-type(${String(same.indexOf(node) + 1)})` : ''));
     }
-    return parts.join(' > ');
+    const selector = parts.join(' > ') || ':root';
+    return selector.length <= MAX_SELECTOR ? selector : null;
   };
   const hexOf = (value: string): string | null => {
     const m = /rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)(?:\s*[,/]\s*([\d.]+%?))?/.exec(value);
@@ -212,7 +238,7 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
         if (!hex) continue;
         const entry = seen.get(hex);
         if (entry) entry.count++;
-        else seen.set(hex, { name: nameOf(el) ?? hex, count: 1 });
+        else seen.set(hex, { name: nameOf(el), count: 1 });
       }
     }
     return [...seen]
@@ -226,20 +252,29 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
   };
   const rectOf = (rect: Rect): Rect => ({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
   const offset = (rect: Rect, by: Rect): Rect => ({ ...rect, left: rect.left + by.left, top: rect.top + by.top });
-  const hitHere = (requestId: number, x: number, y: number, colors: boolean): void => {
-    const named = describe(document.elementFromPoint(x, y));
+  const hitHere = (requestId: number, x: number, y: number, colors: boolean, selector?: string): void => {
+    // A hit the viewer already named (a hover, a listed target) answers for that element, not whatever the point lands on.
+    let exact: Element | null = null;
+    if (selector !== undefined)
+      try {
+        exact = document.querySelector(selector);
+      } catch {
+        /* Not a selector in this document. */
+      }
+    // A named element hidden since it was named is not what is on screen there, so the point answers instead.
+    const shown = exact && exact !== document.body && exact !== document.documentElement && exact.checkVisibility({ visibilityProperty: true });
+    const element = shown ? exact : pick(document.elementFromPoint(x, y));
     const size = docSize();
-    const element = named?.element ?? null;
     const box = element?.getBoundingClientRect();
     post({
       type: 'hit',
       requestId,
       x: (x + scrollX) / size.width,
       y: (y + scrollY) / size.height,
-      name: named?.name ?? null,
+      name: element ? nameOf(element) : null,
       selector: element ? selectorOf(element) : null,
       color: element ? colorOf(element) : null,
-      rect: element ? rectOf(element.getBoundingClientRect()) : null,
+      rect: box ? rectOf(box) : null,
       ...(box && box.width > 0 && box.height > 0 ? { ax: (x - box.left) / box.width, ay: (y - box.top) / box.height } : {}),
       ...(colors ? { palette: palette() } : {}),
     });
@@ -247,18 +282,24 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
   /** Named elements on screen, for Tab and Enter while selecting (D4: "Hover or Tab to an element"). */
   const targetsHere = (): void => {
     const seen = new Set<string>();
-    const items: { name: string; selector: string; rect: Rect }[] = [];
-    for (const el of document.body.querySelectorAll('h1, h2, h3, h4, h5, h6, button, a, label, input, select, textarea, img, [aria-label], [role], li, article, section, nav, header, footer, aside, form, figure, table')) {
+    const listed: { at: number; item: { name: string; selector: string; rect: Rect } }[] = [];
+    const all = [...document.body.querySelectorAll('h1, h2, h3, h4, h5, h6, button, a, label, input, select, textarea, img, [aria-label], [role], li, article, section, nav, header, footer, aside, form, figure, table')];
+    const isControl = (el: Element): boolean => el.matches(CONTROL) || /^(input|textarea|select)$/.test(el.localName);
+    // Controls first, so a page of rows and sections never fills the list before its buttons; then page order again.
+    for (const at of [...all.keys()].sort((a, b) => Number(!isControl(all[a]!)) - Number(!isControl(all[b]!)))) {
+      if (listed.length >= 150) break;
+      const el = all[at]!;
       const box = el.getBoundingClientRect();
       if (box.width < 8 || box.height < 8 || box.bottom < 0 || box.right < 0 || box.top > innerHeight || box.left > innerWidth) continue;
+      // Named as itself, with its own selector, so Enter picks exactly this element.
       const name = nameOf(el);
-      const key = `${name ?? ''}|${String(Math.round(box.left))}|${String(Math.round(box.top))}`;
-      if (!name || seen.has(key)) continue;
+      const key = `${name}|${String(Math.round(box.left))}|${String(Math.round(box.top))}`;
+      const selector = selectorOf(el);
+      if (seen.has(key) || selector === null) continue;
       seen.add(key);
-      items.push({ name, selector: selectorOf(el), rect: rectOf(box) });
-      if (items.length >= 150) break;
+      listed.push({ at, item: { name, selector, rect: rectOf(box) } });
     }
-    post({ type: 'targets', items });
+    post({ type: 'targets', items: listed.sort((a, b) => a.at - b.at).map(({ item }) => item) });
   };
   const layoutHere = (): void => {
     layoutQueued = false;
@@ -301,12 +342,17 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
     if (message['type'] === 'hitTest' && typeof message['requestId'] === 'number' && typeof message['x'] === 'number' && typeof message['y'] === 'number') {
       const { requestId, x, y } = message as { requestId: number; x: number; y: number };
       const colors = message['palette'] === true;
+      const selector = typeof message['selector'] === 'string' && message['selector'].length <= 2000 ? message['selector'] : undefined;
       if (frame && box) {
         // The canvas's own chrome (its notes, its toolbar) can sit over the option: that point is not on it.
         if (x < box.left || y < box.top || x > box.right || y > box.bottom || document.elementFromPoint(x, y) !== frame)
           post({ type: 'hit', requestId, miss: true });
-        else frame.contentWindow?.postMessage({ wf: 1, type: 'hitTest', requestId, x: x - box.left, y: y - box.top, palette: colors }, '*');
-      } else hitHere(requestId, x, y, colors);
+        else
+          frame.contentWindow?.postMessage(
+            { wf: 1, type: 'hitTest', requestId, x: x - box.left, y: y - box.top, palette: colors, ...(selector === undefined ? {} : { selector }) },
+            '*',
+          );
+      } else hitHere(requestId, x, y, colors, selector);
       return true;
     }
     if (message['type'] === 'marks' && Array.isArray(message['marks'])) {
