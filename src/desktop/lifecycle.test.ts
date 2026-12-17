@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { DESKTOP_PORT, DesktopLifecycle, isAppPageUrl, isInternalUrl, isSafeExternalUrl, startOnStablePort } from './lifecycle.js';
+import { DESKTOP_PORT, DesktopLifecycle, allowsPermissionRequest, isAppPageUrl, isInternalUrl, isSafeExternalUrl, startOnStablePort } from './lifecycle.js';
 
 describe('DesktopLifecycle', () => {
   it('keeps window-close behavior and permits retry when quit preparation fails', async () => {
@@ -75,5 +75,36 @@ describe('startOnStablePort', () => {
     });
     await expect(startOnStablePort(start)).rejects.toThrow('boom');
     expect(start).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('desktop permission requests', () => {
+  const origin = 'http://127.0.0.1:4479';
+  const top = (url: string) => ({ isMainFrame: true, requestingUrl: url });
+
+  it('lets the app’s own top-level pages write the clipboard, so Copy buttons work', () => {
+    for (const path of ['/', '/settings', '/repos/octo/repo/maps/7']) {
+      expect(allowsPermissionRequest('clipboard-sanitized-write', top(origin + path), origin)).toBe(true);
+    }
+  });
+
+  it('refuses clipboard writes from other origins and before the server is up', () => {
+    expect(allowsPermissionRequest('clipboard-sanitized-write', top('http://127.0.0.1:4480/'), origin)).toBe(false);
+    expect(allowsPermissionRequest('clipboard-sanitized-write', top('https://example.com/'), origin)).toBe(false);
+    expect(allowsPermissionRequest('clipboard-sanitized-write', top('data:text/html,x'), origin)).toBe(false);
+    expect(allowsPermissionRequest('clipboard-sanitized-write', top(origin + '/'), null)).toBe(false);
+  });
+
+  it('refuses sandboxed prototype frames, as a subframe or loaded on their own', () => {
+    const proto = origin + '/proto/octo/repo/prototype%2F1/index.html';
+    expect(allowsPermissionRequest('clipboard-sanitized-write', { isMainFrame: false, requestingUrl: proto }, origin)).toBe(false);
+    expect(allowsPermissionRequest('clipboard-sanitized-write', { isMainFrame: false, requestingUrl: origin + '/' }, origin)).toBe(false);
+    expect(allowsPermissionRequest('clipboard-sanitized-write', top(proto), origin)).toBe(false);
+  });
+
+  it('keeps every other permission denied, clipboard read included', () => {
+    for (const permission of ['clipboard-read', 'deprecated-sync-clipboard-read', 'media', 'notifications', 'geolocation', 'openExternal', 'unknown']) {
+      expect(allowsPermissionRequest(permission, top(origin + '/'), origin)).toBe(false);
+    }
   });
 });
