@@ -795,16 +795,18 @@ describe('arrow keys step the outline out to its containers and back (#393)', ()
     expect(hitTests(view)).toEqual([expect.objectContaining({ selector: '#row1', palette: true })]);
   });
 
-  it('holds the widened outline while the pointer stays inside it, and resets outside it or over another part', () => {
+  it('holds the widened outline while the pointer stays inside it, over any part of it, and resets outside it', () => {
     const view = hovered();
     press(view, 'ArrowUp');
     move(view, 101, 81);
     expect(shown(view)).toBe('Alpha map 3 tickets');
     answer(view, { ...title, chain: [row, list] });
     expect(shown(view)).toBe('Alpha map 3 tickets');
-    // Another exact part, even inside the row, is a new outline.
+    // Over another part of the row the row stays outlined, and Down narrows to the part now under the pointer.
     move(view, 100, 100);
     answer(view, { name: '3 tickets', selector: '#row1-meta', rect: { left: 90, top: 92, width: 60, height: 16 }, chain: [row, list] });
+    expect(shown(view)).toBe('Alpha map 3 tickets');
+    press(view, 'ArrowDown');
     expect(shown(view)).toBe('3 tickets');
     // Out of the widened outline: straight back to the exact part, before the canvas answers.
     press(view, 'ArrowUp');

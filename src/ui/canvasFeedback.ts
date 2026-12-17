@@ -764,8 +764,8 @@ export class CanvasFeedback {
           fresh && !hit.miss && hit.rect && hit.name
             ? { rect: hit.rect, name: hit.name, selector: hit.selector, x: asked.x, y: asked.y, where: asked.where, chain: hit.chain ?? [], level: 0 }
             : null;
-        // A widened outline holds while the pointer stays inside it over the same exact part.
-        if (this.hover && widened && this.hover.selector !== null && this.hover.selector === was?.selector) {
+        // A widened outline holds while the pointer stays inside it, whichever part of it the pointer is over.
+        if (this.hover && widened) {
           const level = this.hover.chain.findIndex((part) => part.selector === widened.selector);
           if (level >= 0 && within(this.hover.chain[level]!.rect, asked.x, asked.y)) this.hover.level = level + 1;
         }
