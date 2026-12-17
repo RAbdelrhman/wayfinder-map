@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 
 import { copyToClipboard } from './clipboard.js';
 import { appControlAddress, openWorkspace, stateDirFor } from './t3App.js';
-import { T3Api, followUpCommand, linkedIssueThread, samePath, serverCommand, threadAppLink, threadCommands, threadDefaults } from './t3Api.js';
+import { T3Api, followUpCommand, followUpTarget, linkedIssueThread, samePath, serverCommand, threadAppLink, threadCommands, threadDefaults } from './t3Api.js';
 import type { ServerCommand } from './t3Api.js';
 import { hiddenModelsFromSettings, toCatalog, toModelSelection } from './models.js';
 import type { HiddenModels, ModelCatalog, ModelChoice } from './models.js';
@@ -298,14 +298,15 @@ export class T3HandOff {
     reveal(command, runtime.origin, { environmentId, threadId: thread.threadId });
   }
 
-  /** Post `text` into an existing thread as the user. It queues behind a running turn rather than interrupting it. */
-  async sendToThread(threadId: string, text: string): Promise<void> {
+  /**
+   * Post `text` into an existing, unarchived thread as the user. It queues behind a running turn rather than
+   * interrupting it. The same `idKey` sent again is one command to T3 Code, so a retry after a lost answer posts once.
+   */
+  async sendToThread(threadId: string, text: string, idKey?: string): Promise<void> {
     const runtime = await detectT3();
     const { api } = await this.connect(runtime);
-    const snapshot = await api.snapshot();
-    const thread = snapshot.threads.find((candidate) => candidate.id === threadId);
-    if (thread === undefined || thread.deletedAt !== null) throw new Error('T3 Code no longer has this thread');
-    await api.dispatch(followUpCommand(threadId, text, thread));
+    const thread = followUpTarget(await api.snapshot(), threadId);
+    await api.dispatch(followUpCommand(threadId, text, thread, undefined, idKey));
   }
 
   /** The one thread with GitHub issue `repo#ticketNumber` linked in T3 Code, or null. Throws when T3 Code cannot be read. */

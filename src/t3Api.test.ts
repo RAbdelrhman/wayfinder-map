@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { T3Api, followUpCommand, linkedIssueThread, parseServerCommand, samePath, threadAppLink, threadCommands, threadDefaults } from './t3Api.js';
+import { T3Api, followUpCommand, followUpTarget, linkedIssueThread, parseServerCommand, samePath, threadAppLink, threadCommands, threadDefaults } from './t3Api.js';
 import type { T3Snapshot, T3Thread } from './t3Api.js';
 
 describe('parseServerCommand', () => {
@@ -331,6 +331,33 @@ describe('follow-up messages into a thread (#322)', () => {
   it('carries the thread’s model and modes for protocol 1', () => {
     const command = followUpCommand('t1', 'hi', { modelSelection: { model: 'm' }, runtimeMode: 'full-access', interactionMode: 'default' }, '2026-10-24T00:00:00Z');
     expect(command).toMatchObject({ type: 'thread.turn.start', threadId: 't1', modelSelection: { model: 'm' }, runtimeMode: 'full-access', interactionMode: 'default', createdAt: '2026-10-24T00:00:00Z', message: { role: 'user', text: 'hi', attachments: [] } });
+  });
+
+  it('gives a keyed follow-up the same command and message ids every time, so T3 Code takes it once', async () => {
+    const key = 't1\nhttps://github.com/o/r/issues/42#issuecomment-1';
+    const [first, again, other] = [key, key, `${key}0`].map((idKey) => followUpCommand('t1', 'hi', null, undefined, idKey));
+    expect(again).toEqual({ ...first, createdAt: again?.['createdAt'] });
+    expect(other?.['commandId']).not.toBe(first?.['commandId']);
+    expect(first?.['commandId']).not.toBe((first?.['message'] as { messageId: string }).messageId);
+    expect(first?.['commandId']).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    const api = new T3Api('http://127.0.0.1:3773', { exe: 't3', script: 'server.mjs' });
+    vi.spyOn(api, 'environment').mockResolvedValue({ orchestrationProtocolVersion: 2 });
+    const rpc = vi.spyOn(api, 'rpc').mockResolvedValue({});
+    await api.dispatch(first ?? {});
+    expect(rpc).toHaveBeenLastCalledWith('orchestration.dispatchCommand', expect.objectContaining({
+      commandId: first?.['commandId'],
+      messageId: (first?.['message'] as { messageId: string }).messageId,
+    }));
+    // Without a key, every follow-up is new.
+    expect(followUpCommand('t1', 'hi', null)['commandId']).not.toBe(followUpCommand('t1', 'hi', null)['commandId']);
+  });
+
+  it('sends a follow-up only to a live thread in a fresh snapshot', () => {
+    const live = { id: 't1', projectId: 'p', modelSelection: null, runtimeMode: 'full-access', interactionMode: 'default', createdAt: '2026-12-17T00:00:00Z', deletedAt: null } as T3Thread;
+    expect(followUpTarget({ projects: [], threads: [live] }, 't1')).toBe(live);
+    for (const gone of [[], [{ ...live, deletedAt: '2026-12-17T01:00:00Z' }], [{ ...live, archived: true as const }], [{ ...live, archivedAt: '2026-12-17T01:00:00Z' }]]) {
+      expect(() => followUpTarget({ projects: [], threads: gone }, 't1')).toThrow('T3 Code no longer has this thread');
+    }
   });
 
   it('links the desktop app to one thread', () => {

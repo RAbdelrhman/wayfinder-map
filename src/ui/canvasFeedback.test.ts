@@ -678,7 +678,7 @@ describe('E from #314: the confirmation after posting (#322)', () => {
     expect(view.$('.cf-msg')!.textContent).toBe(`Copies: “${MESSAGE}”`);
   });
 
-  it('offers Send to T3 Code for a thread found by its linked issue, and opens it by the ticket', async () => {
+  it('offers Send to T3 Code for a thread found by its linked issue, and opens the thread that comment went to', async () => {
     const view = reviewed({}, [async () => ({ url: COMMENT, handOffId: null, linkedThread: true }), async () => ({ sent: true, handOffId: null })]);
     await postAndWait(view);
     expect(view.$('.cf-bar')!.textContent).toContain('Send the link so the agent picks up these notes.');
@@ -691,7 +691,7 @@ describe('E from #314: the confirmation after posting (#322)', () => {
     expect(open.textContent).toBe('Open T3 Code thread');
     expect(open.className).toContain('primary');
     open.click();
-    expect(view.post).toHaveBeenLastCalledWith('/api/repos/octo/repo/canvas-thread-open', { ticket: 42 });
+    expect(view.post).toHaveBeenLastCalledWith('/api/repos/octo/repo/canvas-thread-open', { ticket: 42, url: COMMENT });
   });
 
   it('falls back to Copy message when a linked thread is gone before the send', async () => {

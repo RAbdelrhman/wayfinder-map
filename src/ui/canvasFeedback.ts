@@ -1035,10 +1035,11 @@ export class CanvasFeedback {
   /** Open T3 Code thread for a thread found by its linked issue: the server finds it again, then selects it. */
   private async openLinkedThread(): Promise<void> {
     const context = this.host.context();
+    const posted = this.session()?.posted;
     const repo = context ? prototypeAssetRepo(context.url.split(/[?#]/)[0] ?? '') : undefined;
-    if (!context || !repo || context.ticket === null) return;
+    if (!context || !posted || !repo || context.ticket === null) return;
     try {
-      await (this.host.post ?? postJson)(scopedApiPath(repo, 'canvas-thread-open'), { ticket: context.ticket });
+      await (this.host.post ?? postJson)(scopedApiPath(repo, 'canvas-thread-open'), { ticket: context.ticket, url: posted.url });
       this.say('Opened your T3 Code thread.');
     } catch (error) {
       this.flash((error as Error).message);
