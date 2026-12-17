@@ -1973,12 +1973,14 @@ tbody tr.is-selected {
   background: var(--wash);
 }
 .standalone-controls,
-.standalone-controls label {
+.standalone-controls label,
+.standalone-group-trigger {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-.standalone-controls label {
+.standalone-controls label,
+.standalone-group-trigger {
   height: 42px;
   border: 1px solid var(--hairline);
   border-radius: 11px;
@@ -1988,15 +1990,16 @@ tbody tr.is-selected {
   padding: 0 12px;
   white-space: nowrap;
 }
-.standalone-controls label:first-child {
+.standalone-controls label {
   flex: 1;
   min-width: 0;
 }
-.standalone-controls label:focus-within {
+.standalone-controls label:focus-within,
+.standalone-group-trigger:focus-visible {
   outline: 2px solid var(--state-claimed);
   outline-offset: 2px;
 }
-.standalone-controls :is(input, select) {
+.standalone-controls input {
   border: 0;
   outline: 0;
   background: transparent;
@@ -2005,17 +2008,51 @@ tbody tr.is-selected {
   font: inherit;
   padding: 0;
   height: 100%;
-}
-.standalone-controls input {
   flex: 1;
   font-size: 14px;
 }
-.standalone-controls select {
-  cursor: pointer;
+.standalone-group {
+  flex: none;
+  width: 190px;
+}
+.standalone-group-trigger {
+  width: 100%;
+  gap: 7px;
+}
+.standalone-group-trigger:hover {
+  border-color: var(--baseline);
+}
+.standalone-group-trigger[aria-expanded='true'] {
+  border-color: var(--text-primary);
+  background: var(--wash);
+}
+.standalone-group-trigger strong,
+.standalone-group .menu-item[aria-checked='true'] {
+  color: var(--text-primary);
   font-weight: 600;
 }
-.standalone-controls option {
-  background: var(--surface-1);
+.standalone-group-trigger [data-icon='chevron'] {
+  margin-left: auto;
+}
+.standalone-group .menu {
+  top: calc(100% + 6px);
+  right: 0;
+  left: auto;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  padding: 4px;
+}
+.standalone-group .menu-item[aria-checked='true'] {
+  background: var(--wash);
+}
+.standalone-group .menu-item[aria-checked='false'] [data-icon='check'] {
+  visibility: hidden;
+}
+.standalone-group .menu-item:focus-visible {
+  color: var(--text-primary);
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
 }
 #standalone-count {
   color: var(--text-muted);
@@ -2118,8 +2155,8 @@ tbody tr.is-selected {
   .standalone-card { grid-template-columns: minmax(0, 1fr); }
   .standalone-card .standalone-preview { border-right: 0; border-bottom: 1px solid var(--hairline); }
   .standalone-controls { align-items: stretch; flex-direction: column; }
-  .standalone-controls label:first-child { flex: none; }
-  .standalone-controls label { justify-content: space-between; }
+  .standalone-controls label { flex: none; }
+  .standalone-group { width: 100%; }
 }
 
 .section {
