@@ -76,6 +76,36 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+describe('standalone feedback', () => {
+  const open = (threadLinked: boolean) => {
+    const url = URL_.replace('42-home', 'home').replace('prototypes/42/', 'prototypes/home/');
+    const view = mount({ url, standalone: true, threadLinked, title: 'Home', ticket: null, pick: null });
+    view.key('n');
+    view.type('[data-fb-note]', 'Move the label.');
+    view.click('[data-fb-act="panel-review"]');
+    return view;
+  };
+  it('offers copy without a verified thread and never posts to GitHub', () => {
+    const view = open(false);
+    expect(view.$('[data-fb-act="copy-notes"]')?.textContent).toBe('Copy notes');
+    expect(view.$('[data-fb-act="post"]')).toBeNull();
+    expect(view.$('#vw-feedback')!.textContent).not.toContain('GitHub');
+    expect(view.post).not.toHaveBeenCalled();
+  });
+  it('retains the notes after a failed send and reports delivery only on positive evidence', async () => {
+    const view = open(true);
+    view.post.mockResolvedValueOnce({}).mockResolvedValueOnce({ sentToThread: true });
+    view.click('[data-fb-act="post"]');
+    await vi.waitFor(() => expect(view.$('[role="alert"]')?.textContent).toContain('did not confirm'));
+    expect(view.$('.cf-panel-body')?.textContent).toContain('Move the label.');
+    view.click('[data-fb-act="post"]');
+    await vi.waitFor(() => expect(view.$('#vw-feedback h2')?.textContent).toBe('Sent to T3 Code'));
+    expect(view.$('.cf-chip.is-ok')!.textContent).toBe('Sent to T3 Code');
+    expect(view.post).toHaveBeenCalledWith('/api/repos/octo/repo/canvas-notes', expect.objectContaining({ ticket: null, canvas: view.context.url }));
+    expect(view.$('#vw-feedback')!.textContent).not.toContain('GitHub');
+  });
+});
+
 describe('scrolling without changed feedback', () => {
   it('keeps saved hints, exact modifier handlers and nested canvas keys consistent without firing in text', async () => {
     vi.stubGlobal('localStorage', new Window().localStorage);

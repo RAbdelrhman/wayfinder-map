@@ -38,7 +38,7 @@ export function isInternalUrl(target: string, expectedOrigin: string | null): bo
 export function isAppPageUrl(target: string, expectedOrigin: string | null): boolean {
   if (!isInternalUrl(target, expectedOrigin)) return false;
   const { pathname, search } = new URL(target);
-  return ['/', '/new-map', '/settings'].includes(pathname) || parseRepoPagePath(pathname) !== null || parseObjectWebPath(pathname + search) !== null;
+  return ['/', '/new-map', '/settings', '/prototypes'].includes(pathname) || parseRepoPagePath(pathname) !== null || parseObjectWebPath(pathname + search) !== null;
 }
 
 /**

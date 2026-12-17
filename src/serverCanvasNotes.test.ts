@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { canvasNotesComment } from './canvasNotes.js';
+import { standaloneUrl } from './standalone.js';
+import type { StandaloneCanvas } from './standalone.js';
 import type { Config } from './config.js';
 import { HandOffStore } from './handOffTracking.js';
 import { startServer } from './server.js';
@@ -101,6 +103,72 @@ describe('posting canvas notes (#213)', () => {
       expect(await refused.json()).toEqual({ error: 'HTTP 403: Resource not accessible' });
     } finally {
       await new Promise<void>((resolve) => running.server.close(() => resolve()));
+    }
+  });
+});
+
+describe('standalone feedback (#403)', () => {
+  it('validates live ownership and the exact revision, deduplicates T3 sends, and never uses a caller-supplied thread', async () => {
+    const sha = 'd'.repeat(40);
+    const board: StandaloneCanvas = {
+      repo: 'octo/one', branch: 'prototype/menu', board: 'prototypes/menu/index.html', title: 'Menu', issue: null,
+      sha, pages: 1, options: 1, updatedAt: null, poster: null,
+    };
+    const numbered = { ...board, branch: 'prototype/7-menu', board: 'prototypes/7-menu/index.html', issue: 7 };
+    const standaloneReader = vi.fn(async () => [board, numbered]);
+    const record = { repo: board.repo, branch: board.branch, sha, threadId: 'original-thread', environmentId: 'original-environment' };
+    let login = 'tester';
+    const sendToThread = vi.fn(async () => undefined);
+    const running = await startServer({
+      config, repo: null, template: 'prompt', workspaceRoot: null, t3: { ...t3, sendToThread },
+      handOffStore: new HandOffStore(), mapWatchStore: { load: async () => null, save: async () => undefined },
+      fetcher: async () => ({ maps: [], warnings: [] }),
+      accountReader: async () => ({ status: 'ready', host: 'github.com', login, accounts: [login], missingScopes: [], tokenSource: null, message: null }),
+      localCanvasReader: async user => user === 'tester' ? [record] : [],
+      standaloneReader,
+    });
+    const input = (c: StandaloneCanvas) => ({
+      canvas: standaloneUrl(c), ticket: c.issue, threadId: 'spoofed',
+      body: canvasNotesComment(
+        { branch: c.branch, sha: c.sha, source: 'dom', pages: ['start'], options: {} },
+        [{ type: 'note', page: 'start', pageTitle: 'Start', option: null, optionName: null, note: 'Adjust this.' }],
+      ),
+    });
+    const post = (payload: unknown): Promise<Response> => fetch(running.url + '/api/repos/octo/one/canvas-notes', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    postIssueComment.mockClear();
+    try {
+      const sources = await (await fetch(running.url + '/api/standalone')).json();
+      expect(sources).toEqual({ repositories: ['octo/one'] });
+      const browse = await (await fetch(running.url + '/api/repos/octo/one/standalone')).json();
+      expect(browse).toEqual({ prototypes: [{ ...board, threadLinked: true }, numbered] });
+      expect(JSON.stringify(browse)).not.toContain('original-thread');
+      const note = input(board);
+      for (const bad of [
+        { ...note, ticket: 7 }, { ...note, body: input(numbered).body }, input({ ...board, sha: 'b'.repeat(40) }),
+        input({ ...board, board: 'prototypes/other/index.html' }), input({ ...board, repo: 'octo/other' }),
+        { ...note, body: note.body.replace('"pins":[', '"other":[') },
+      ]) expect((await post(bad)).status).toBe(409);
+      expect(sendToThread).not.toHaveBeenCalled();
+      sendToThread.mockRejectedValueOnce(new Error('T3 offline'));
+      expect((await post(note)).ok).toBe(false);
+      sendToThread.mockClear();
+      const sent = await Promise.all([post(note), post(note)]);
+      for (const result of sent) expect(await result.json()).toEqual({ sentToThread: true });
+      expect(sendToThread).toHaveBeenCalledOnce();
+      expect(sendToThread).toHaveBeenCalledWith(record.threadId, note.body, expect.any(String), record.environmentId);
+      expect(postIssueComment).not.toHaveBeenCalled();
+      expect((await post(input(numbered))).status).toBe(200);
+      expect(postIssueComment).toHaveBeenCalledWith(board.repo, 7, input(numbered).body);
+      standaloneReader.mockResolvedValueOnce([board]);
+      expect((await post(input(numbered))).status).toBe(409);
+      expect(postIssueComment).toHaveBeenCalledOnce();
+      login = 'another-user';
+      expect((await post(note)).status).toBe(409);
+      expect(sendToThread).toHaveBeenCalledOnce();
+    } finally {
+      await new Promise<void>(resolve => running.server.close(() => resolve()));
     }
   });
 });

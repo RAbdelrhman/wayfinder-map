@@ -302,9 +302,13 @@ export class T3HandOff {
    * Post `text` into an existing, unarchived thread as the user. It queues behind a running turn rather than
    * interrupting it. The same `idKey` sent again is one command to T3 Code, so a retry after a lost answer posts once.
    */
-  async sendToThread(threadId: string, text: string, idKey?: string): Promise<void> {
+  async sendToThread(threadId: string, text: string, idKey?: string, environmentId?: string): Promise<void> {
     const runtime = await detectT3();
     const { api } = await this.connect(runtime);
+    if (environmentId !== undefined) {
+      const local = (await api.environment()) as { environmentId?: unknown } | null;
+      if (local?.environmentId !== environmentId) throw new Error('This prototype was created in another T3 Code environment.');
+    }
     const thread = followUpTarget(await api.snapshot(), threadId);
     await api.dispatch(followUpCommand(threadId, text, thread, undefined, idKey));
   }

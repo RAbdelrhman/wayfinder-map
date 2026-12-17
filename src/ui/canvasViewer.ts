@@ -1,6 +1,7 @@
 import { normalizeShortcut, shortcutAssignments, SHORTCUTS_CHANGED, SHORTCUTS_KEY } from '../canvasShortcuts.js';
 import { mountCanvasSettings } from './canvasSettings.js';
 import { setTrustedHtml, insertTrustedHtml } from './trustedHtml.js';
+import { GALLERY_PATH } from '../standalone.js';
 import { currentCanvasRendition, isPictureUrl, prototypeAssetRepo, parsePrototypeFilePath, prototypeFileUrl } from '../prototypes.js';
 import { canvasSize, isCanvasSize } from './canvasPreference.js';
 import type { CanvasSize } from './canvasPreference.js';
@@ -495,6 +496,8 @@ export function mountCanvasViewer(
           url: route.url,
           title: route.title,
           ticket: route.ticket ?? null,
+          standalone: location.pathname === GALLERY_PATH,
+          threadLinked: location.pathname === GALLERY_PATH && findOrigin()?.dataset['canvasRegistered'] === 'true',
           pick: route.pick ?? null,
           variants: route.variants ?? [],
           variant: route.variant ?? null,

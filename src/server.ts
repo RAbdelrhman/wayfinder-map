@@ -33,6 +33,10 @@ import { listRepositories, loadHomeState, readAccount } from './home.js';
 import type { HomeAccount, HomeState } from './home.js';
 import { fetchAllPrototypes, fetchBranchFile, fetchBranchHead, fetchDefaultBranchFile, fetchPrototypes, fetchTicket, fetchTicketWithParent, gh, ghProblem, postIssueComment } from './github.js';
 import { canvasNotesThreadMessage, isCanvasNotesComment, isTicketCommentUrl } from './canvasNotes.js';
+import { discoverStandalone } from './standaloneDiscovery.js';
+import { feedbackTarget, localCanvases, notesBoard, StandaloneCache } from './standaloneService.js';
+import { GALLERY_PATH, standaloneRepo } from './standalone.js';
+import type { StandaloneCanvas } from './standalone.js';
 import { viewerPrototypeBytes } from './canvasBridge.js';
 import { PrototypeFileCache } from './prototypeFileCache.js';
 import { AuthFlow } from './authFlow.js';
@@ -154,6 +158,8 @@ export interface ServeOptions {
   repoLister?: () => Promise<string[]>;
   lookupObjectNode?: (id: string) => Promise<unknown>;
   prototypeFileReader?: typeof fetchBranchFile;
+  standaloneReader?: (repo: string) => Promise<StandaloneCanvas[]>;
+  localCanvasReader?: typeof localCanvases;
   onShutdown?: () => void;
   /**
    * Where the page's files live. Every entry point names it: the packaged app and the
@@ -318,6 +324,8 @@ export async function startServer({
     return result.data?.node ?? null;
   },
   prototypeFileReader = fetchBranchFile,
+  standaloneReader,
+  localCanvasReader = localCanvases,
   onShutdown,
   uiDir = join(process.cwd(), 'src', 'ui'),
   updater,
@@ -350,6 +358,7 @@ export async function startServer({
   } : undefined);
   const readPrototypeFile = (forRepo: string, ref: string, file: string): Promise<Buffer> =>
     prototypeFiles.get(forRepo, ref, file, /^[a-f0-9]{40}$/i.test(ref) ? ref : undefined);
+  const standalone = new StandaloneCache(standaloneReader ?? (name => discoverStandalone(name, config.mapLabel, { readFile: readPrototypeFile })));
   const defaultUpdater: UpdaterService = {
     async check(): Promise<UpdaterStatus> {
       const currentVersion = WAYFINDER_VERSION;
@@ -459,6 +468,9 @@ export async function startServer({
     repositories.clear();
     startupChecks.clear();
     prototypeCache.clear();
+    standalone.clear();
+    canvasSends.clear();
+    linkedSends.clear();
     prototypesKnown.clear();
     destinationChecks.clear();
     prototypeFiles.clear();
@@ -1383,6 +1395,31 @@ export async function startServer({
       const scoped = parseScopedApiPath(path);
       const requestedRepo = scoped?.repo ?? (path === '/api/hand-off' || path === '/api/prototypes' || path === '/api/ticket' ? repo : null);
 
+      if (path === '/api/standalone' && request.method === 'GET') {
+        const login = await signedInLogin();
+        const scope = cacheScope;
+        const registered = login ? await localCanvasReader(login) : [];
+        if (scope !== cacheScope) { json(response, 409, { error: 'The account changed. Refresh prototypes.' }); return; }
+        json(response, 200, { repositories: [...new Set([...(repo ? [repo] : []), ...registered.map(entry => entry.repo)])] });
+        return;
+      }
+
+      if (scoped?.action === 'standalone' && request.method === 'GET') {
+        if (standaloneRepo(scoped.repo) !== scoped.repo) { json(response, 400, { error: 'Invalid repository.' }); return; }
+        const login = await signedInLogin();
+        if (!login) { json(response, 401, { error: 'Sign in to GitHub to load standalone prototypes.' }); return; }
+        const scope = cacheScope;
+        try {
+          const list = await standalone.read(scoped.repo, requestUrl.searchParams.get('refresh') === '1');
+          const records = list.some(c => c.issue === null) ? await localCanvasReader(login) : [];
+          if (scope !== cacheScope) { json(response, 409, { error: 'The account changed. Refresh prototypes.' }); return; }
+          json(response, 200, { prototypes: list.map(c => c.issue !== null ? c : {
+            ...c, threadLinked: !!t3.sendToThread && feedbackTarget(c, records) !== null,
+          }) });
+        } catch (error) { json(response, 502, { error: ghProblem(error) }); }
+        return;
+      }
+
       if (path === '/api/events' && request.method === 'GET') {
         const targets = parseMapWatchTargets(requestUrl);
         if (targets === null) {
@@ -1492,15 +1529,40 @@ export async function startServer({
 
       // Canvas notes (#213): one comment on a prototype ticket, and only a canvas-notes comment.
       if (requestedRepo !== null && scoped?.action === 'canvas-notes' && request.method === 'POST') {
-        const body = (await readBody(request)) as { ticket?: unknown; body?: unknown };
+        const body = (await readBody(request)) as { ticket?: unknown; body?: unknown; canvas?: unknown };
         const ticketNumber = Number(body.ticket);
-        if (!Number.isSafeInteger(ticketNumber) || ticketNumber <= 0 || !isCanvasNotesComment(body.body)) {
+        if (!isCanvasNotesComment(body.body) || (body.ticket !== null && (!Number.isSafeInteger(ticketNumber) || ticketNumber <= 0))) {
           json(response, 400, { error: 'Name a prototype ticket and send the canvas notes comment.' });
           return;
         }
         try {
-          const ticket = await fetchTicket(requestedRepo, ticketNumber, config.typePrefix);
-          if (ticket?.type !== 'prototype') {
+          if (body.canvas !== undefined) {
+            const account = await signedInAccount(true);
+            if (account.status !== 'ready' || !account.login) { json(response, 401, { error: 'Sign in to GitHub and try again.' }); return; }
+            const scope = cacheScope;
+            const canvas = notesBoard(requestedRepo, body, await standalone.read(requestedRepo, true));
+            if (!canvas || scope !== cacheScope) {
+              json(response, 409, { error: 'This standalone prototype changed. Refresh it before sending your notes.' });
+              return;
+            }
+            if (canvas.issue === null) {
+              const target = feedbackTarget(canvas, await localCanvasReader(account.login));
+              if (!target || !t3.sendToThread || scope !== cacheScope) {
+                json(response, 409, { error: 'The original T3 Code thread is unavailable. Copy your notes instead.' });
+                return;
+              }
+              const key = createHash('sha256').update(JSON.stringify([target, canvas.repo, canvas.branch, canvas.sha, body.body])).digest('hex');
+              let sent = canvasSends.get(key);
+              if (!sent) {
+                sent = t3.sendToThread(target.threadId, body.body, key, target.environmentId);
+                remember(canvasSends, key, sent);
+                void sent.catch(() => { if (canvasSends.get(key) === sent) canvasSends.delete(key); });
+              }
+              try { await sent; json(response, 200, { sentToThread: true }); }
+              catch (error) { t3Unavailable(response, error); }
+              return;
+            }
+          } else if (body.ticket === null || (await fetchTicket(requestedRepo, ticketNumber, config.typePrefix))?.type !== 'prototype') {
             json(response, 404, { error: `#${String(ticketNumber)} is not a prototype ticket.` });
             return;
           }
@@ -1937,7 +1999,7 @@ export async function startServer({
     const file =
       path === '/settings'
         ? 'settings.html'
-        : path === '/' || path === '/new-map' || pageRoute?.mapNumber === null
+        : path === '/' || path === GALLERY_PATH || path === '/new-map' || pageRoute?.mapNumber === null
           ? 'home.html'
           : pageRoute !== null
             ? 'index.html'
@@ -1984,7 +2046,7 @@ export async function startServer({
 }
 
 function parseScopedApiPath(path: string): { repo: string; action: ScopedApiAction } | null {
-  const match = /^\/api(\/repos\/[^/]+\/[^/]+)\/(snapshot|hand-off|new-map|prototypes|ticket|workspace|clone|icon|events|settle|follow|start-next|auto-rate|canvas-notes|canvas-thread|canvas-thread-open|prototype-head)$/.exec(path);
+  const match = /^\/api(\/repos\/[^/]+\/[^/]+)\/(snapshot|hand-off|new-map|prototypes|standalone|ticket|workspace|clone|icon|events|settle|follow|start-next|auto-rate|canvas-notes|canvas-thread|canvas-thread-open|prototype-head)$/.exec(path);
   if (match?.[1] === undefined || match[2] === undefined) return null;
   const route = parseRepoPagePath(match[1]);
   if (route === null || route.mapNumber !== null) return null;

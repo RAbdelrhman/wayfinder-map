@@ -688,6 +688,12 @@ function listedTickets(repo: string, issue: MapIssue): number[] {
   return parseChildNumbers(issue.body ?? '', repo).filter((number) => number !== issue.number);
 }
 
+/** Exclude even archived and hidden maps, including their legacy body lists, without loading ticket details. */
+export async function mapIssueNumbers(repo: string, mapLabel: string): Promise<Set<number>> {
+  const maps = await listMapIssues(repo, mapLabel);
+  return new Set(maps.flatMap(map => [map.number, ...listedTickets(repo, map)]));
+}
+
 /** GitHub's summary of the map's sub-issues says there is at least one and every one is closed, whether completed or not planned. */
 function summaryFinished(issue: MapIssue): boolean {
   const { total, completed } = issue.progress ?? { total: 0, completed: 0 };
