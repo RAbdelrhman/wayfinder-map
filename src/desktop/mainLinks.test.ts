@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => {
   image.resize.mockReturnValue(image);
   return {
     image,
+    fetch: vi.fn<typeof fetch>(),
+    message: vi.fn(),
     start: vi.fn(async () => ({ url: 'http://127.0.0.1:4479/', close: async () => undefined })),
     app: {
       isPackaged: true, setAppUserModelId: vi.fn(), setAsDefaultProtocolClient: vi.fn(),
@@ -13,7 +15,7 @@ const mocks = vi.hoisted(() => {
     },
     window: {
       loadURL: vi.fn(async () => undefined), isMinimized: () => false,
-      show: vi.fn(), focus: vi.fn(), on: vi.fn(), once: vi.fn(),
+      show: vi.fn(), hide: vi.fn(), focus: vi.fn(), on: vi.fn(), once: vi.fn(),
       webContents: { on: vi.fn(), setWindowOpenHandler: vi.fn() },
     },
   };
@@ -26,7 +28,7 @@ vi.mock('electron', () => ({
   Notification: { isSupported: () => false },
   nativeImage: { createFromPath: () => mocks.image, createFromBuffer: () => mocks.image },
   session: { defaultSession: { setPermissionRequestHandler: vi.fn() } },
-  dialog: {}, shell: { openExternal: vi.fn() },
+  dialog: { showMessageBox: mocks.message }, shell: { openExternal: vi.fn() },
 }));
 vi.mock('../runtime.js', () => ({ startWayfinder: mocks.start }));
 vi.mock('./updaterPolicy.js', () => ({ shouldEnableUpdates: () => false }));
@@ -37,11 +39,13 @@ const resourcesPath = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
+  vi.stubGlobal('fetch', mocks.fetch.mockReset());
   mocks.app.isPackaged = true;
   Object.defineProperty(process, 'resourcesPath', { value: process.cwd(), configurable: true });
   mocks.start.mockReset().mockResolvedValue({ url: 'http://127.0.0.1:4479/', close: async () => undefined });
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   process.argv = [...originalArgv];
   if (resourcesPath) Object.defineProperty(process, 'resourcesPath', resourcesPath);
   else Reflect.deleteProperty(process, 'resourcesPath');
@@ -95,4 +99,80 @@ it('ignores invalid OS arguments and keeps development checkouts from stealing t
   event('second-instance')({}, ['file:///C:/Windows/calc.exe', 'wayfinder://map?repo=o%2Fr&number=0']);
   expect(mocks.window.loadURL).toHaveBeenCalledTimes(count);
   expect(mocks.app.setAsDefaultProtocolClient).not.toHaveBeenCalled();
+});
+
+const origin = 'http://127.0.0.1:4479';
+const prototypePath = 'prototype/id?canvas=prototypes%2F453-review%2Findex.html&page=current&item=CheckProtection';
+const gallery = '/prototypes?repo=o%2Fr&canvas=board&canvasPage=current&canvasItem=CheckProtection';
+const redirect = (location: string): Response => new Response(null, { status: 302, headers: { location } });
+
+it('keeps Home on a broken cold launch and can open the same link on retry', async () => {
+  process.argv = [...originalArgv, 'wayfinder://' + prototypePath];
+  mocks.fetch.mockResolvedValueOnce(Response.json({ error: 'private detail' }, { status: 404 }));
+  await import('./main.js');
+  await vi.waitFor(() => expect(mocks.message).toHaveBeenCalledOnce());
+  expect(mocks.fetch).toHaveBeenCalledWith(new URL(origin + '/open/' + prototypePath), expect.objectContaining({ redirect: 'manual' }));
+  expect(mocks.window.loadURL).toHaveBeenLastCalledWith(origin + '/');
+  expect(mocks.message).toHaveBeenCalledWith(mocks.window, expect.objectContaining({ message: 'Wayfinder couldn’t open that link.' }));
+  expect(JSON.stringify(mocks.message.mock.calls[0]?.[1])).not.toContain('private detail');
+  mocks.fetch.mockResolvedValueOnce(redirect(gallery));
+  event('second-instance')({}, ['Wayfinder.exe', 'wayfinder://' + prototypePath]);
+  await vi.waitFor(() => expect(mocks.window.loadURL).toHaveBeenLastCalledWith(origin + gallery));
+  expect(mocks.message).toHaveBeenCalledOnce();
+});
+
+it('preserves the current page on failed lookups and unsafe or looping redirects', async () => {
+  process.argv = [...originalArgv, 'wayfinder://map?repo=o%2Fr&number=35'];
+  await import('./main.js');
+  await vi.waitFor(() => expect(mocks.window.loadURL).toHaveBeenLastCalledWith(origin + '/repos/o/r/maps/35'));
+  mocks.window.loadURL.mockClear();
+  const failures = [
+    new Response('error', { status: 502 }), Response.json({ error: 'bad response' }),
+    new Response(null, { status: 302 }), redirect('https://example.org/'), redirect('/open/map/again'),
+    redirect('/api/home'), redirect('/proto/owner/repo/board.html'), redirect('http://name@127.0.0.1:4479/'),
+    new Error('network failure'),
+  ];
+  for (const [index, problem] of failures.entries()) {
+    if (problem instanceof Error) mocks.fetch.mockRejectedValueOnce(problem);
+    else mocks.fetch.mockResolvedValueOnce(problem);
+    event('open-url')({ preventDefault: vi.fn() }, 'https://wayfinder-links-pearl.vercel.app/open/map/broken');
+    await vi.waitFor(() => expect(mocks.message).toHaveBeenCalledTimes(index + 1), { interval: 5 });
+  }
+  expect(mocks.window.loadURL).not.toHaveBeenCalled();
+});
+
+it('intercepts local resolver links and drops late results after a newer link wins', async () => {
+  await import('./main.js');
+  await vi.waitFor(() => expect(mocks.window.loadURL).toHaveBeenCalledWith(origin + '/'));
+  const navigate = mocks.window.webContents.on.mock.calls.find(([name]) => name === 'will-navigate')![1];
+  const popup = mocks.window.webContents.setWindowOpenHandler.mock.calls[0]![0];
+  const preventDefault = vi.fn();
+  let finish!: (result: Response) => void;
+  mocks.fetch.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  navigate({ preventDefault }, origin + '/open/map/old');
+  expect(preventDefault).toHaveBeenCalledOnce();
+  mocks.fetch.mockResolvedValueOnce(redirect(gallery));
+  expect(popup({ url: origin + '/open/' + prototypePath })).toEqual({ action: 'deny' });
+  expect(mocks.fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  await vi.waitFor(() => expect(mocks.window.loadURL).toHaveBeenLastCalledWith(origin + gallery));
+  finish(redirect('/repos/o/r/maps/1'));
+  await new Promise(resolve => setImmediate(resolve));
+  expect(mocks.window.loadURL).toHaveBeenLastCalledWith(origin + gallery);
+  expect(mocks.message).not.toHaveBeenCalled();
+});
+
+it('does not reopen the window when a slow link fails after the user closed it', async () => {
+  await import('./main.js');
+  await vi.waitFor(() => expect(mocks.window.loadURL).toHaveBeenCalledWith(origin + '/'));
+  let finish!: (result: Response) => void;
+  mocks.fetch.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  event('second-instance')({}, ['Wayfinder.exe', 'wayfinder://map/slow']);
+  const close = mocks.window.on.mock.calls.find(([name]) => name === 'close')![1];
+  close({ preventDefault: vi.fn() });
+  expect(mocks.window.hide).toHaveBeenCalledOnce();
+  mocks.window.show.mockClear();
+  finish(new Response(null, { status: 404 }));
+  await new Promise(resolve => setImmediate(resolve));
+  expect(mocks.window.show).not.toHaveBeenCalled();
+  expect(mocks.message).not.toHaveBeenCalled();
 });

@@ -19,8 +19,8 @@ const GLOBALS = [
 
 let browser: Window;
 /** Each test gets its own window: the viewer registers document and window listeners that cannot be removed. */
-function setup(loadPoster?: PosterLoader, withPoster = false, extra: Parameters<typeof mountCanvasViewer>[2] = {}): { app: HTMLElement; viewer: HTMLElement } {
-  browser = new Window({ url: 'http://127.0.0.1:4479/repos/octo/repo/maps/205', settings: { disableIframePageLoading: true } });
+function setup(loadPoster?: PosterLoader, withPoster = false, extra: Parameters<typeof mountCanvasViewer>[2] = {}, path = '/repos/octo/repo/maps/205'): { app: HTMLElement; viewer: HTMLElement } {
+  browser = new Window({ url: 'http://127.0.0.1:4479' + path, settings: { disableIframePageLoading: true } });
   for (const name of GLOBALS) vi.stubGlobal(name, browser[name]);
   vi.stubGlobal('window', browser);
   const app = document.createElement('div');
@@ -285,6 +285,21 @@ describe('loading the newest round', () => {
     viewer.querySelector<HTMLElement>('[data-refresh]')!.click();
     await vi.advanceTimersByTimeAsync(0);
   };
+
+  it('keeps the tile, revision and selected item for gallery reloads until the user requests the newest round', async () => {
+    const address = { repo: 'octo/repo', canvas: board(42), canvasRev: NEW, canvasPage: 'current', canvasItem: 'CheckProtection' };
+    const { app, viewer } = setup(undefined, false, { branchHead: async () => SHA }, '/prototypes?' + new URLSearchParams(address));
+    const base = vi.spyOn(history, 'replaceState');
+    app.append(document.createElement('div'));
+    await vi.waitFor(() => expect(viewer.hidden).toBe(false));
+    expect(frames()[0]!.getAttribute('src')).toBe(board(42).replace(SHA, NEW));
+    expect(history.state.wfCanvas).toMatchObject({ page: address.canvasPage, variant: address.canvasItem });
+    expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual(address);
+    expect(base.mock.calls[0]?.[2]).toBe('/prototypes?repo=octo%2Frepo');
+    await refresh(viewer);
+    expect(frames()[0]!.getAttribute('src')).toBe(board(42));
+    expect(new URLSearchParams(location.search).has('canvasRev')).toBe(false);
+  });
 
   it('reloads the open canvas at the branch’s newest commit and keeps its history entry on it', async () => {
     const branchHead = vi.fn(async () => NEW);

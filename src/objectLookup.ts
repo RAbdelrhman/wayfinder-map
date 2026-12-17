@@ -50,6 +50,15 @@ function issue(value: unknown): (ObjectMap & { labels: string[] }) | null {
   return { id, repo, number, body, author, labels: names as string[] };
 }
 
+/** Only an explicit null parent can be checked against the standalone gallery.
+ * Missing parent data, a non-map parent and a map the viewer cannot see are all different. */
+export function standalonePrototypeIssue(value: unknown, labels: { mapLabel: string; typePrefix: string }): ObjectMap | null {
+  const node = record(value);
+  if (node?.['__typename'] !== 'Issue' || node['parent'] !== null) return null;
+  const target = issue(node);
+  return target && !target.labels.includes(labels.mapLabel) && target.labels.includes(`${labels.typePrefix}prototype`) ? target : null;
+}
+
 /** Always resolve using the current viewer; a link or old cache never grants access. */
 export async function resolveObjectDestination(
   link: ObjectLink,

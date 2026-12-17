@@ -43,8 +43,8 @@ import { AuthFlow } from './authFlow.js';
 import { mapPath, repoPath, normalizeRepo, parseRepoPagePath } from './repoRoutes.js';
 import { objectAppLink, parseObjectAppLink, parseObjectWebPath } from './objectLinks.js';
 import type { ObjectLink } from './objectLinks.js';
-import { OBJECT_NODE_QUERY, resolveObjectDestination } from './objectLookup.js';
-import { pinnedCanvasRoute } from './canvasDestination.js';
+import { OBJECT_NODE_QUERY, resolveObjectDestination, standalonePrototypeIssue } from './objectLookup.js';
+import { pinnedCanvasRoute, standaloneCanvasPath } from './canvasDestination.js';
 import { isMapShown, mapVisibility } from './visibility.js';
 import type { ScopedApiAction } from './repoRoutes.js';
 import { RepositoryStore } from './repositoryStore.js';
@@ -489,7 +489,7 @@ export async function startServer({
     const login = follow === null ? null : await follow.login();
     return follow === null || login === null ? null : { login, follows: await follow.store.follows(login, forRepo) };
   };
-  const objectDestination = (link: ObjectLink) => resolveObjectDestination(link, lookupObjectNode, async (map) => {
+  const objectDestination = (link: ObjectLink, lookup = lookupObjectNode) => resolveObjectDestination(link, lookup, async (map) => {
     const viewer = await viewerOf(map.repo);
     return viewer !== null && isMapShown({ ...map, visibility: mapVisibility(map.body) }, viewer);
   }, { mapLabel: config.mapLabel, typePrefix: config.typePrefix });
@@ -976,17 +976,42 @@ export async function startServer({
     const path = requestUrl.pathname;
     response.setHeader('x-wayfinder-cache-scope', cacheScope);
 
-    if (path.startsWith('/open/')) {
+    if (path === '/open' || path.startsWith('/open/')) {
       response.setHeader('Cache-Control', 'no-store');
       const link = parseObjectWebPath(path + requestUrl.search);
+      const redirect = (location: string): void => {
+        response.writeHead(302, { Location: location });
+        response.end();
+      };
+      const failed = (status: number, error: string): void => {
+        // A document needs a way back. API callers and the desktop resolver need the real status.
+        if (request.method === 'GET' && (request.headers['sec-fetch-dest'] === 'document'
+          || request.headers['sec-fetch-mode'] === 'navigate' || request.headers.accept?.includes('text/html'))) {
+          redirect((link?.kind === 'prototype' ? GALLERY_PATH : '/') + '?linkError=unavailable');
+        } else json(response, status, { error });
+      };
       if (!link || request.method !== 'GET') {
-        json(response, 400, { error: 'Invalid Wayfinder destination.' });
+        failed(400, 'Invalid Wayfinder destination.');
         return;
       }
       try {
-        const destination = await objectDestination(link);
+        const scope = cacheScope;
+        const node = await withinDeadline(lookupObjectNode(link.id), destinationReadMs, 'GitHub did not resolve the link in time.');
+        if (link.kind === 'prototype') {
+          const issue = standalonePrototypeIssue(node, config);
+          if (issue) {
+            // Recheck gallery membership, including legacy body lists on archived and hidden maps.
+            if (!await signedInLogin() || scope !== cacheScope) return failed(404, 'This prototype is unavailable.');
+            const gallery = await withinDeadline(standalone.read(issue.repo, true), destinationReadMs, 'GitHub did not list the prototypes in time.');
+            if (scope !== cacheScope) return failed(404, 'This prototype is unavailable.');
+            const route = await standaloneCanvasPath(link, issue, gallery, readPrototypeFile);
+            if (!route || scope !== cacheScope) return failed(404, 'This prototype is unavailable.');
+            return redirect(route);
+          }
+        }
+        const destination = await objectDestination(link, async () => node);
         if (!destination) {
-          json(response, 404, { error: 'Destination not found or not available to this account.' });
+          failed(404, 'Destination not found or not available to this account.');
           return;
         }
         let target = destination.kind === 'repo' ? repoPath(destination.repo) : mapPath(destination.repo, destination.mapNumber);
@@ -998,19 +1023,17 @@ export async function startServer({
           if (link.revision) {
             const canvas = await pinnedCanvasRoute(link, destination, readPrototypeFile);
             if (!canvas) {
-              json(response, 404, { error: 'This canvas is not available at the requested revision.' });
+              failed(404, 'This canvas is not available at the requested revision.');
               return;
             }
             target = `${mapPath(destination.repo, destination.mapNumber)}?${new URLSearchParams({ ticket: String(destination.ticketNumber), canvasDestination: objectAppLink(link) })}`;
-            response.writeHead(302, { Location: target });
-            response.end();
-            return;
+            return redirect(target);
           }
           const prototypes = await destinationPrototypes(destination.repo, destination.mapNumber);
           const prototype = prototypes?.filter(item => item.ticketNumber === destination.ticketNumber && item.canvases?.includes(link.canvas))
             .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))[0];
           if (!prototype) {
-            json(response, 404, { error: 'This canvas is no longer available in its original map.' });
+            failed(404, 'This canvas is no longer available in its original map.');
             return;
           }
           const params = new URLSearchParams({ ticket: String(destination.ticketNumber), canvas: prototypeFileUrl(destination.repo, prototype.branch, link.canvas, prototype.sha) });
@@ -1018,10 +1041,9 @@ export async function startServer({
           if (link.item) params.set('canvasItem', link.item);
           target = `${mapPath(destination.repo, destination.mapNumber)}?${params}`;
         }
-        response.writeHead(302, { Location: target });
-        response.end();
+        redirect(target);
       } catch (error) {
-        json(response, 502, { error: ghProblem(error) });
+        failed(502, ghProblem(error));
       }
       return;
     }

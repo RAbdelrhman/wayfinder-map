@@ -301,10 +301,10 @@ export class CanvasRouting {
     private readonly history: Pick<History, 'pushState' | 'back'> & Partial<Pick<History, 'replaceState'>>,
     private readonly changed: (route: CanvasRoute | null) => void,
   ) {}
-  open(route: CanvasRoute, href: string, state: unknown): void {
+  open(route: CanvasRoute, href: string, state: unknown, tileUrl = route.url): void {
     if (this.current !== null) return;
     const url = new URL(href);
-    url.searchParams.set('canvas', route.url);
+    url.searchParams.set('canvas', tileUrl);
     this.history.pushState({ ...(record(state) ? state : {}), wfCanvas: route }, '', url.pathname + url.search + url.hash);
     this.current = route;
     this.changed(route);
@@ -313,6 +313,7 @@ export class CanvasRouting {
   retarget(route: CanvasRoute, href: string, state: unknown): void {
     if (this.current === null) return;
     const url = new URL(href);
+    url.searchParams.delete('canvasRev');
     url.searchParams.set('canvas', route.url);
     this.history.replaceState?.({ ...(record(state) ? state : {}), wfCanvas: route }, '', url.pathname + url.search + url.hash);
     this.current = route;
@@ -1072,13 +1073,16 @@ export function mountCanvasViewer(
   });
   const openRoutedCanvas = (route: CanvasRoute, target: HTMLElement | null, destination?: string): void => {
     const base = new URL(location.href);
+    // Reload needs the current gallery tile plus the requested revision and screen.
+    // Back should still return to the gallery without reopening the viewer.
+    const galleryLink = base.pathname === GALLERY_PATH ? base.href : null;
     for (const key of ['canvas', 'canvasRev', 'canvasPage', 'canvasItem', 'canvasDestination']) base.searchParams.delete(key);
     const state = record(history.state) ? { ...history.state } : {};
     delete state['wfCanvas'];
     history.replaceState(state, '', base.pathname + base.search + base.hash);
     origin = target;
     if (destination) base.searchParams.set('canvasDestination', destination);
-    routing.open(route, base.href, history.state);
+    routing.open(route, galleryLink ?? base.href, history.state, galleryLink ? target?.dataset['canvasUrl'] : undefined);
   };
   const pinnedTarget = new URL(location.href).searchParams.get('canvasDestination');
   if (pinnedTarget) {
