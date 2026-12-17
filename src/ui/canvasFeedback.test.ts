@@ -670,6 +670,35 @@ describe('the element picker saves what the hover outlined', () => {
     expect(hitTests(view)).toHaveLength(0);
   });
 
+  it('outlines nothing from an answer for a point the pointer has since left', () => {
+    const view = hovered();
+    move(view, 100, 80);
+    move(view, 140, 80);
+    // The answer for (100, 80) arrives with the pointer already at (140, 80), whose question is queued.
+    answer(view, { ...outline, name: 'Old', selector: '#old' });
+    expect(view.$('.cf-hover')).toBeNull();
+    expect(hitTests(view).at(-1)).toMatchObject({ x: 140, y: 80 });
+    answer(view, { ...outline, name: 'Cancel', selector: '#cancel' });
+    expect(view.$('.cf-hover')!.textContent).toBe('Cancel');
+  });
+
+  it('asks the hover again where the still pointer is when the canvas itself moves on the page', () => {
+    const view = mount({});
+    const canvas = view.$('.vw-canvas')!;
+    const at = (left: number, top: number): void => {
+      canvas.getBoundingClientRect = () => ({ left, top, width: 800, height: 600, right: left + 800, bottom: top + 600, x: left, y: top, toJSON: () => ({}) });
+    };
+    at(0, 0);
+    view.click('[data-fb-tool="element"]');
+    move(view, 100, 80);
+    answer(view, outline);
+    view.send.mockClear();
+    // The pane shifts 20px right under a pointer that stays at (100, 80) on screen.
+    at(20, 0);
+    view.feedback.onLayout([], { left: 0, top: 0, width: 800, height: 600 });
+    expect(hitTests(view)).toEqual([expect.objectContaining({ x: 80, y: 80 })]);
+  });
+
   it('asks the hover again at the still pointer when the canvas moves, one question at a time', () => {
     const view = mount({});
     view.click('[data-fb-tool="element"]');

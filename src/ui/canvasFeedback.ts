@@ -158,8 +158,11 @@ export class CanvasFeedback {
   private readonly latestNear = new Map<number, number>();
   private hoverPending = false;
   private hoverAgain: { x: number; y: number } | null = null;
-  /** The pointer over the capture layer, so the hover can be asked again when the canvas moves under it. */
-  private pointer: { x: number; y: number } | null = null;
+  /**
+   * The pointer over the capture layer, in viewport px, so the hover can be asked again when the canvas moves under
+   * it. Kept on screen rather than in the canvas, whose origin can move while the pointer stays.
+   */
+  private pointer: { clientX: number; clientY: number } | null = null;
   private tool: FeedbackTool | null = null;
   private editing: number | null = null;
   private panelOpen = true;
@@ -681,7 +684,8 @@ export class CanvasFeedback {
     this.viewport = viewport;
     // The canvas moved: what can be selected moved with it, and a still pointer is over something else.
     this.askTargets();
-    if (this.pointer && (this.tool === 'element' || this.tool === 'color')) this.hoverAt(this.pointer.x, this.pointer.y);
+    const at = this.pointerAt();
+    if (at && (this.tool === 'element' || this.tool === 'color')) this.hoverAt(at.x, at.y);
     this.paintMarks();
   }
   onTargets(items: readonly { name: string; selector: string; rect: Rect }[]): void {
@@ -706,8 +710,9 @@ export class CanvasFeedback {
     const purpose = asked.purpose;
     if (purpose === 'hover') {
       this.hoverPending = false;
-      // Outline nothing from an answer about another canvas, page or option, or one that came after the pointer left.
-      const fresh = asked.where === this.where(context) && this.pointer !== null;
+      // Outline nothing from an answer about another canvas, page or option, or for a point the pointer has left.
+      const at = this.pointerAt();
+      const fresh = asked.where === this.where(context) && at?.x === asked.x && at.y === asked.y;
       this.hover =
         fresh && !hit.miss && hit.rect && hit.name ? { rect: hit.rect, name: hit.name, selector: hit.selector, x: asked.x, y: asked.y, where: asked.where } : null;
       this.paintMarks();
@@ -774,11 +779,17 @@ export class CanvasFeedback {
    */
   private pick(tool: FeedbackTool, x: number, y: number): void {
     const context = this.host.context();
-    const at = this.pointer;
+    const at = this.pointerAt();
     if (tool === 'pin' || !context || !at || Math.hypot(at.x - x, at.y - y) > HOVER_SLOP) return this.request(tool, x, y);
     const hover = this.hover;
     const settled = hover && !this.hoverPending && !this.hoverAgain && hover.x === at.x && hover.y === at.y && hover.where === this.where(context);
     this.request(tool, at.x, at.y, settled && hover.selector ? { selector: hover.selector } : {});
+  }
+  /** The pointer's point in the canvas as it is now placed. */
+  private pointerAt(): { x: number; y: number } | null {
+    if (!this.pointer) return null;
+    const box = this.canvas.getBoundingClientRect();
+    return { x: this.pointer.clientX - box.left, y: this.pointer.clientY - box.top };
   }
   /** The pointer left the capture layer: its outline and any answer still coming describe nothing it points at. */
   private leave(): void {
@@ -1302,8 +1313,8 @@ export class CanvasFeedback {
     root.addEventListener('pointermove', (event) => {
       if (!(this.tool === 'element' || this.tool === 'color') || !(event.target instanceof Element) || !event.target.closest('[data-fb-capture], [data-fb-target]')) return;
       const box = this.canvas.getBoundingClientRect();
-      this.pointer = { x: event.clientX - box.left, y: event.clientY - box.top };
-      this.hoverAt(this.pointer.x, this.pointer.y);
+      this.pointer = { clientX: event.clientX, clientY: event.clientY };
+      this.hoverAt(event.clientX - box.left, event.clientY - box.top);
     });
     root.addEventListener('pointerout', (event) => {
       const over = (el: EventTarget | null): boolean => el instanceof Element && el.closest('[data-fb-capture], [data-fb-target]') !== null;

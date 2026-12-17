@@ -205,6 +205,45 @@ describe('wrapper hit tests and marks (#213)', () => {
     });
   });
 
+  it('keeps controls in a long target list, in page order', () => {
+    const rows = Array.from({ length: 160 }, (_, i) => `<li>Row ${String(i)}</li>`).join('');
+    const page = boot(`<main><ul>${rows}</ul><button id="save">Save</button></main>`);
+    for (const el of document.querySelectorAll('main *'))
+      (el as HTMLElement).getBoundingClientRect = () => ({ left: 10, top: 20, width: 120, height: 30, right: 130, bottom: 50, x: 10, y: 20, toJSON: () => ({}) });
+    // Each row has its own name, so none is a duplicate of another.
+    page.from({ type: 'targets' });
+    const names = (page.sent('targets').at(-1)!['items'] as { name: string }[]).map((item) => item.name);
+    expect(names).toHaveLength(150);
+    expect(names).toContain('Save');
+    expect(names.indexOf('Save')).toBe(149);
+  });
+
+  it('answers for the point when a named element is hidden, and leaves out a selector too long to send', () => {
+    const page = boot('<main><p id="a">Alpha</p><p id="b">Beta</p></main>');
+    document.elementFromPoint = () => document.querySelector('#b');
+    document.querySelector<HTMLElement>('#a')!.style.display = 'none';
+    page.from({ type: 'hitTest', requestId: 1, x: 10, y: 20, selector: '#a' });
+    expect(page.sent('hit').at(-1)).toMatchObject({ requestId: 1, name: 'Beta', selector: '#b' });
+    document.querySelector<HTMLElement>('#a')!.style.display = '';
+    document.querySelector<HTMLElement>('#a')!.style.visibility = 'hidden';
+    page.from({ type: 'hitTest', requestId: 2, x: 10, y: 20, selector: '#a' });
+    expect(page.sent('hit').at(-1)).toMatchObject({ requestId: 2, name: 'Beta', selector: '#b' });
+    // Nested deeper than a selector the viewer accepts: the hit still answers, with no selector.
+    let deep = '<span id="leaf">Leaf</span>';
+    for (let i = 0; i < 400; i++) deep = `<div>${deep}</div>`;
+    setTrustedHtml(document.querySelector('main')!, deep);
+    const leaf = document.querySelector('#leaf')!;
+    leaf.removeAttribute('id');
+    document.elementFromPoint = () => leaf;
+    page.from({ type: 'hitTest', requestId: 3, x: 10, y: 20 });
+    expect(page.sent('hit').at(-1)).toMatchObject({ requestId: 3, name: 'Leaf', selector: null });
+    for (const el of document.querySelectorAll('main *'))
+      (el as HTMLElement).getBoundingClientRect = () => ({ left: 10, top: 20, width: 120, height: 30, right: 130, bottom: 50, x: 10, y: 20, toJSON: () => ({}) });
+    page.from({ type: 'targets' });
+    const items = page.sent('targets').at(-1)!['items'] as { selector: string }[];
+    expect(items.every((item) => item.selector.length <= 2000)).toBe(true);
+  });
+
   it('reports where tracked marks are, and ignores requests from anything but its parent', async () => {
     const page = boot('<main><p id="a">A</p></main>');
     page.send({ type: 'marks', marks: [{ id: 7, x: 0, y: 0 }] });
