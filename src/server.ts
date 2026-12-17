@@ -628,6 +628,30 @@ export async function startServer({
   };
 
   /**
+   * Before a ticket or canvas link opens its map, re-read the repository when the cached map could be
+   * behind GitHub: missing, without the linked ticket, or archived for a reason GitHub can undo. A ticket
+   * added to a finished map leaves the map issue untouched, so only a read shows the map is active again.
+   * A hand-made archive is this computer's choice, so it is not re-read. A failed read keeps the cached map.
+   */
+  const refreshDestinationMap = async (forRepo: string, mapNumber: number, ticketNumber: number): Promise<void> => {
+    const cached = repositories.cached(forRepo);
+    try {
+      if (cached === null) {
+        // Nothing read yet, or only a saved snapshot: wait for the first live read.
+        await repositories.currentForAction(forRepo);
+        return;
+      }
+      const map = cached.maps.find((candidate) => candidate.number === mapNumber);
+      const behind = map === undefined
+        || (map.settled !== null && map.settled.reason !== 'manual')
+        || (map.ticketsLoaded && !map.tickets.some((ticket) => ticket.number === ticketNumber));
+      if (behind) await repositories.snapshot(forRepo, true);
+    } catch {
+      // Unknown is not a change: the link opens on the map as last read.
+    }
+  };
+
+  /**
    * Start one ticket's T3 Code thread and record it. The hand-off route and Start next's batches both
    * come through here. `threadOnly` is for batches: when the thread cannot start, report that rather than
    * falling back to the clipboard, which would hold only the last of several prompts.
@@ -877,7 +901,10 @@ export async function startServer({
           return;
         }
         let target = destination.kind === 'repo' ? repoPath(destination.repo) : mapPath(destination.repo, destination.mapNumber);
-        if (destination.kind === 'ticket' || destination.kind === 'prototype') target += `?ticket=${destination.ticketNumber}`;
+        if (destination.kind === 'ticket' || destination.kind === 'prototype') {
+          target += `?ticket=${destination.ticketNumber}`;
+          await refreshDestinationMap(destination.repo, destination.mapNumber, destination.ticketNumber);
+        }
         if (link.kind === 'prototype' && destination.kind === 'prototype') {
           if (link.revision) {
             const canvas = await pinnedCanvasRoute(link, destination, readPrototypeFile);
