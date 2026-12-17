@@ -111,13 +111,16 @@ function readHit(value: Record<string, unknown>): CanvasMessage | null {
       : undefined;
   const { ax, ay, chain } = value;
   const anchor = finite(ax) && finite(ay) ? { ax, ay } : {};
-  // The containers around the element. A malformed chain is dropped; the hit still stands.
+  // The containers around the element, each found again by its selector. A malformed chain is dropped; the hit still stands.
   const containers =
     Array.isArray(chain) &&
     chain.length <= 12 &&
     chain.every(
       (item: unknown) =>
-        record(item) && typeof item['name'] === 'string' && item['name'].length <= 200 && typeof item['selector'] === 'string' && item['selector'].length <= 2000 && isRect(item['rect']),
+        record(item) && typeof item['name'] === 'string' && item['name'].length <= 200 && typeof item['selector'] === 'string' &&
+        item['selector'].length > 0 &&
+        item['selector'].length <= 2000 &&
+        isRect(item['rect']),
     )
       ? (chain as { name: string; selector: string; rect: CanvasRect }[]).map((item) => ({ name: item.name, selector: item.selector, rect: item.rect }))
       : undefined;

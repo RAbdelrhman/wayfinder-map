@@ -203,7 +203,9 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
     }
     return kind;
   };
-  const selectorOf = (start: Element): string => {
+  /** The longest selector the viewer accepts. A longer one is not sent: the element is then found by its point. */
+  const MAX_SELECTOR = 2000;
+  const selectorOf = (start: Element): string | null => {
     const parts: string[] = [];
     for (let node: Element | null = start; node && node !== document.documentElement; node = node.parentElement) {
       if (node.id && document.querySelectorAll('#' + CSS.escape(node.id)).length === 1) {
@@ -215,7 +217,8 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
       const same = node.parentElement ? [...node.parentElement.children].filter((child) => child.localName === tag && child.namespaceURI === ns) : [];
       parts.unshift(CSS.escape(tag) + (same.length > 1 ? `:nth-of-type(${String(same.indexOf(node) + 1)})` : ''));
     }
-    return parts.join(' > ') || ':root';
+    const selector = parts.join(' > ') || ':root';
+    return selector.length <= MAX_SELECTOR ? selector : null;
   };
   const hexOf = (value: string): string | null => {
     const m = /rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)(?:\s*[,/]\s*([\d.]+%?))?/.exec(value);
@@ -259,7 +262,10 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
     for (let node = element.parentElement; node && node !== document.body && node !== document.documentElement && chain.length < 12; node = node.parentElement) {
       const box = node.getBoundingClientRect();
       if (Math.abs(box.left - last.left) <= 1 && Math.abs(box.top - last.top) <= 1 && Math.abs(box.width - last.width) <= 1 && Math.abs(box.height - last.height) <= 1) continue;
-      chain.push({ name: nameOf(node), selector: selectorOf(node), rect: rectOf(box) });
+      // A container too deep to name by selector cannot be saved, so the outline never steps to it.
+      const selector = selectorOf(node);
+      if (selector === null) continue;
+      chain.push({ name: nameOf(node), selector, rect: rectOf(box) });
       last = box;
     }
     return chain;
@@ -273,7 +279,9 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
       } catch {
         /* Not a selector in this document. */
       }
-    const element = exact && exact !== document.body && exact !== document.documentElement ? exact : pick(document.elementFromPoint(x, y));
+    // A named element hidden since it was named is not what is on screen there, so the point answers instead.
+    const shown = exact && exact !== document.body && exact !== document.documentElement && exact.checkVisibility({ visibilityProperty: true });
+    const element = shown ? exact : pick(document.elementFromPoint(x, y));
     const size = docSize();
     const box = element?.getBoundingClientRect();
     post({
@@ -293,19 +301,24 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
   /** Named elements on screen, for Tab and Enter while selecting (D4: "Hover or Tab to an element"). */
   const targetsHere = (): void => {
     const seen = new Set<string>();
-    const items: { name: string; selector: string; rect: Rect }[] = [];
-    for (const el of document.body.querySelectorAll('h1, h2, h3, h4, h5, h6, button, a, label, input, select, textarea, img, [aria-label], [role], li, article, section, nav, header, footer, aside, form, figure, table')) {
+    const listed: { at: number; item: { name: string; selector: string; rect: Rect } }[] = [];
+    const all = [...document.body.querySelectorAll('h1, h2, h3, h4, h5, h6, button, a, label, input, select, textarea, img, [aria-label], [role], li, article, section, nav, header, footer, aside, form, figure, table')];
+    const isControl = (el: Element): boolean => el.matches(CONTROL) || /^(input|textarea|select)$/.test(el.localName);
+    // Controls first, so a page of rows and sections never fills the list before its buttons; then page order again.
+    for (const at of [...all.keys()].sort((a, b) => Number(!isControl(all[a]!)) - Number(!isControl(all[b]!)))) {
+      if (listed.length >= 150) break;
+      const el = all[at]!;
       const box = el.getBoundingClientRect();
       if (box.width < 8 || box.height < 8 || box.bottom < 0 || box.right < 0 || box.top > innerHeight || box.left > innerWidth) continue;
       // Named as itself, with its own selector, so Enter picks exactly this element.
       const name = nameOf(el);
       const key = `${name}|${String(Math.round(box.left))}|${String(Math.round(box.top))}`;
-      if (seen.has(key)) continue;
+      const selector = selectorOf(el);
+      if (seen.has(key) || selector === null) continue;
       seen.add(key);
-      items.push({ name, selector: selectorOf(el), rect: rectOf(box) });
-      if (items.length >= 150) break;
+      listed.push({ at, item: { name, selector, rect: rectOf(box) } });
     }
-    post({ type: 'targets', items });
+    post({ type: 'targets', items: listed.sort((a, b) => a.at - b.at).map(({ item }) => item) });
   };
   const layoutHere = (): void => {
     layoutQueued = false;

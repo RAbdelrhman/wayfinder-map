@@ -670,6 +670,35 @@ describe('the element picker saves what the hover outlined', () => {
     expect(hitTests(view)).toHaveLength(0);
   });
 
+  it('outlines nothing from an answer for a point the pointer has since left', () => {
+    const view = hovered();
+    move(view, 110, 80);
+    move(view, 140, 80);
+    // The answer for (110, 80) arrives with the pointer already at (140, 80), whose question is queued.
+    answer(view, { ...outline, name: 'Old', selector: '#old' });
+    expect(view.$('.cf-hover')).toBeNull();
+    expect(hitTests(view).at(-1)).toMatchObject({ x: 140, y: 80 });
+    answer(view, { ...outline, name: 'Cancel', selector: '#cancel' });
+    expect(view.$('.cf-hover')!.textContent).toBe('Cancel');
+  });
+
+  it('asks the hover again where the still pointer is when the canvas itself moves on the page', () => {
+    const view = mount({});
+    const canvas = view.$('.vw-canvas')!;
+    const at = (left: number, top: number): void => {
+      canvas.getBoundingClientRect = () => ({ left, top, width: 800, height: 600, right: left + 800, bottom: top + 600, x: left, y: top, toJSON: () => ({}) });
+    };
+    at(0, 0);
+    view.click('[data-fb-tool="element"]');
+    move(view, 100, 80);
+    answer(view, outline);
+    view.send.mockClear();
+    // The pane shifts 20px right under a pointer that stays at (100, 80) on screen.
+    at(20, 0);
+    view.feedback.onLayout([], { left: 0, top: 0, width: 800, height: 600 });
+    expect(hitTests(view)).toEqual([expect.objectContaining({ x: 80, y: 80 })]);
+  });
+
   it('asks the hover again at the still pointer when the canvas moves, one question at a time', () => {
     const view = mount({});
     view.click('[data-fb-tool="element"]');
@@ -819,6 +848,124 @@ describe('arrow keys step the outline out to its containers and back (#393)', ()
     expect(shown(view)).toBe('Alpha map 3 tickets');
     view.$<HTMLElement>('[data-fb-target="#rows"]')!.focus();
     expect(shown(view)).toBeNull();
+  });
+
+  /** The element tool with one keyboard target, the Alpha map title, focused. */
+  function targeted() {
+    const view = mount({});
+    view.click('[data-fb-tool="element"]');
+    view.feedback.onTargets([{ name: 'Alpha map', selector: '#row1-title', rect: title.rect }]);
+    view.$<HTMLElement>('[data-fb-target="#row1-title"]')!.focus();
+    view.send.mockClear();
+    return view;
+  }
+  const answerTo = (view: ReturnType<typeof mount>, request: Record<string, unknown>, hit: Record<string, unknown>): void => {
+    view.feedback.onHit({ requestId: request['requestId'] as number, x: 0.5, y: 0.5, color: null, ...hit } as Parameters<CanvasFeedback['onHit']>[0]);
+  };
+
+  it('outlines nothing from a step answer for an element other than the target', () => {
+    const view = targeted();
+    press(view, 'ArrowUp');
+    // The target's selector no longer finds it, so the canvas answered for whatever is at its old centre.
+    answer(view, { name: 'Banner', selector: '#banner', rect: { left: 0, top: 0, width: 800, height: 120 }, chain: [list] });
+    expect(shown(view)).toBeNull();
+    view.send.mockClear();
+    view.click('[data-fb-target="#row1-title"]');
+    expect(hitTests(view)).toEqual([expect.objectContaining({ selector: '#row1-title' })]);
+  });
+
+  it('asks nothing for a move event where the pointer already is, so a click keeps the widened outline', () => {
+    const view = hovered();
+    press(view, 'ArrowUp');
+    move(view, 100, 80);
+    expect(hitTests(view)).toHaveLength(0);
+    clickAt(view, 100, 80);
+    expect(hitTests(view)).toEqual([expect.objectContaining({ selector: '#row1' })]);
+  });
+
+  it('saves the pointer’s point, not a widened outline, while the hover for where it now is is unanswered', () => {
+    const view = hovered();
+    press(view, 'ArrowUp');
+    move(view, 250, 100);
+    clickAt(view, 250, 100);
+    expect(hitTests(view).at(-1)).toMatchObject({ x: 250, y: 100 });
+    expect(hitTests(view).at(-1)).not.toHaveProperty('selector');
+
+    const keyed = hovered();
+    press(keyed, 'ArrowUp');
+    move(keyed, 250, 100);
+    expect(press(keyed, 'Enter')).toBe(true);
+    expect(hitTests(keyed).at(-1)).toMatchObject({ x: 250, y: 100 });
+    expect(hitTests(keyed).at(-1)).not.toHaveProperty('selector');
+  });
+
+  it('adds up presses made while a target’s containers are asked, and applies only the newest answer', () => {
+    const view = targeted();
+    press(view, 'ArrowUp');
+    press(view, 'ArrowUp');
+    expect(hitTests(view)).toHaveLength(1);
+    answer(view, { ...title, chain: [row, list] });
+    expect(shown(view)).toBe('Recent maps');
+
+    const moved = targeted();
+    press(moved, 'ArrowUp');
+    const first = hitTests(moved)[0]!;
+    // The canvas moves before the answer: the question is asked again, and the first answer is stale.
+    moved.feedback.onLayout([], { left: 0, top: 0, width: 800, height: 600 });
+    const steps = hitTests(moved).filter((message) => message['selector'] === '#row1-title');
+    expect(steps).toHaveLength(2);
+    answerTo(moved, first, { ...title, rect: { left: 0, top: 0, width: 10, height: 10 }, chain: [row, list] });
+    expect(shown(moved)).toBeNull();
+    answerTo(moved, steps[1]!, { ...title, chain: [row, list] });
+    expect(shown(moved)).toBe('Alpha map 3 tickets');
+  });
+
+  it('keeps a target’s stepped outline over a pointer hover asked before the step', () => {
+    const view = mount({});
+    view.click('[data-fb-tool="element"]');
+    view.feedback.onTargets([{ name: 'Alpha map', selector: '#row1-title', rect: title.rect }]);
+    move(view, 300, 300);
+    const hoverAsked = hitTests(view).at(-1)!;
+    view.$<HTMLElement>('[data-fb-target="#row1-title"]')!.focus();
+    press(view, 'ArrowUp');
+    answer(view, { ...title, chain: [row, list] });
+    expect(shown(view)).toBe('Alpha map 3 tickets');
+    answerTo(view, hoverAsked, { name: 'Footer', selector: '#footer', rect: { left: 0, top: 280, width: 800, height: 40 } });
+    expect(shown(view)).toBe('Alpha map 3 tickets');
+  });
+
+  it('re-asks a focused target’s steps, not the remembered pointer, when the canvas moves', () => {
+    const view = mount({});
+    view.click('[data-fb-tool="element"]');
+    view.feedback.onTargets([{ name: 'Alpha map', selector: '#row1-title', rect: title.rect }]);
+    move(view, 300, 300);
+    answer(view, { name: 'Footer', selector: '#footer', rect: { left: 0, top: 280, width: 800, height: 40 } });
+    view.$<HTMLElement>('[data-fb-target="#row1-title"]')!.focus();
+    press(view, 'ArrowUp');
+    answer(view, { ...title, chain: [row, list] });
+    view.send.mockClear();
+    view.feedback.onLayout([], { left: 0, top: 0, width: 800, height: 600 });
+    expect(hitTests(view)).toEqual([expect.objectContaining({ selector: '#row1-title' })]);
+    answer(view, { ...title, chain: [row, list] });
+    expect(shown(view)).toBe('Alpha map 3 tickets');
+  });
+
+  it('drops a target’s stepped outline when focus leaves the targets', () => {
+    const view = targeted();
+    press(view, 'ArrowUp');
+    answer(view, { ...title, chain: [row, list] });
+    expect(shown(view)).toBe('Alpha map 3 tickets');
+    view.$<HTMLElement>('[data-fb-tool="pin"]')!.focus();
+    expect(shown(view)).toBeNull();
+  });
+
+  it('takes Up and Down while selecting with nothing outlined, so the page never scrolls, but not in the side panel', () => {
+    const view = mount({});
+    view.click('[data-fb-tool="element"]');
+    expect(view.key('ArrowUp')).toBe(true);
+    expect(view.key('ArrowDown')).toBe(true);
+    expect(hitTests(view)).toHaveLength(0);
+    expect(view.key('ArrowDown', view.$('#vw-feedback')!)).toBe(false);
   });
 
   it('leaves arrows alone with no element or colour tool, and still moves a focused pin', () => {

@@ -332,6 +332,7 @@ describe('pin and note messages and routes (#213)', () => {
       [{ ...chain[0], rect: { left: 1 } }],
       [{ ...chain[0], name: 'x'.repeat(201) }],
       [{ ...chain[0], selector: 'x'.repeat(2001) }],
+      [{ ...chain[0], selector: '' }],
       [{ ...chain[0], name: null }],
       [null],
       Array.from({ length: 13 }, () => chain[0]),
