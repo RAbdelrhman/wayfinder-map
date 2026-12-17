@@ -106,8 +106,9 @@ describe('posting canvas notes (#213)', () => {
 });
 
 describe('Send to T3 Code from the canvas viewer (#322)', () => {
-  async function serveWith(store: HandOffStore, extra: Partial<ServerT3>) {
+  async function serveWith(store: HandOffStore, extra: Partial<ServerT3>, linkedThreadDeadlineMs?: number) {
     return startServer({
+      ...(linkedThreadDeadlineMs === undefined ? {} : { linkedThreadDeadlineMs }),
       config,
       repo: null,
       template: 'prompt',
@@ -203,6 +204,7 @@ describe('Send to T3 Code from the canvas viewer (#322)', () => {
       expect(opened.status).toBe(200);
       expect(focus).toHaveBeenCalledWith({ environmentId: null, threadId: 'thread-linked' });
       expect((await send(running.url, '/api/repos/octo/one/canvas-thread-open', { ticket: 'x' })).status).toBe(400);
+      expect((await send(running.url, '/api/repos/octo/one/canvas-thread-open', { ticket: 43 })).status).toBe(404);
 
       // No thread, or several (the lookup says null): the copy fallback, and nothing is sent or opened.
       linkedThread.mockResolvedValue(null);
@@ -212,9 +214,70 @@ describe('Send to T3 Code from the canvas viewer (#322)', () => {
       const none = await send(running.url, '/api/repos/octo/one/canvas-thread', { ticket: 42, url: LINK });
       expect(none.status).toBe(404);
       expect(await none.json()).toMatchObject({ reason: 'no-thread' });
-      expect((await send(running.url, '/api/repos/octo/one/canvas-thread-open', { ticket: 42 })).status).toBe(404);
       expect(sendToThread).not.toHaveBeenCalled();
       expect(focus).not.toHaveBeenCalled();
+    } finally {
+      await new Promise<void>((resolve) => running.server.close(() => resolve()));
+    }
+  });
+
+  it('opens the thread that received the link, even when the issue is linked elsewhere since', async () => {
+    const sendToThread = vi.fn(async (_thread: string, _text: string) => undefined);
+    const focus = vi.fn(async (_thread?: { environmentId: string | null; threadId: string }) => undefined);
+    const linkedThread = vi.fn(async (): Promise<string | null> => 'thread-linked');
+    const running = await serveWith(new HandOffStore(), { sendToThread, focus, linkedThread });
+    try {
+      // Nothing sent yet: nothing to open, and T3 Code's links are not read to find one.
+      expect((await send(running.url, '/api/repos/octo/one/canvas-thread-open', { ticket: 42 })).status).toBe(404);
+      expect(linkedThread).not.toHaveBeenCalled();
+      expect((await send(running.url, '/api/repos/octo/one/canvas-thread', { ticket: 42, url: LINK })).status).toBe(200);
+      for (const now of ['thread-other', null]) {
+        linkedThread.mockResolvedValue(now);
+        expect((await send(running.url, '/api/repos/octo/one/canvas-thread-open', { ticket: 42 })).status).toBe(200);
+        expect(focus).toHaveBeenLastCalledWith({ environmentId: null, threadId: 'thread-linked' });
+      }
+      // Another repository's ticket with the same number did not receive it.
+      expect((await send(running.url, '/api/repos/octo/two/canvas-thread-open', { ticket: 42 })).status).toBe(404);
+    } finally {
+      await new Promise<void>((resolve) => running.server.close(() => resolve()));
+    }
+  });
+
+  it.each(['tracked', 'linked'] as const)('sends a %s thread one comment link once, however often the viewer retries', async (kind) => {
+    const store = new HandOffStore();
+    if (kind === 'tracked') await store.record({ repo: 'octo/one', mapNumber: 1, ticketNumber: 42, title: 'T', threadId: 'thread-1', rung: 'thread' });
+    const sendToThread = vi.fn(async (_thread: string, _text: string) => undefined);
+    sendToThread.mockRejectedValueOnce(new Error('dispatch failed'));
+    const running = await serveWith(store, { sendToThread, linkedThread: async () => 'thread-1' });
+    try {
+      // A failed send is not remembered: trying again sends.
+      expect((await send(running.url, '/api/repos/octo/one/canvas-thread', { ticket: 42, url: LINK })).status).toBe(503);
+      const [first, again] = await Promise.all([1, 2].map(() => send(running.url, '/api/repos/octo/one/canvas-thread', { ticket: 42, url: LINK })));
+      const third = await send(running.url, '/api/repos/octo/one/canvas-thread', { ticket: 42, url: LINK });
+      for (const response of [first, again, third]) {
+        expect(response?.status).toBe(200);
+        expect(await response?.json()).toMatchObject({ sent: true });
+      }
+      expect(sendToThread).toHaveBeenCalledTimes(2);
+      // A new comment is new notes, and is sent.
+      const next = 'https://github.com/octo/one/issues/42#issuecomment-2';
+      expect((await send(running.url, '/api/repos/octo/one/canvas-thread', { ticket: 42, url: next })).status).toBe(200);
+      expect(sendToThread).toHaveBeenCalledTimes(3);
+      expect(sendToThread).toHaveBeenLastCalledWith('thread-1', `Canvas notes are posted on #42: ${next}`);
+    } finally {
+      await new Promise<void>((resolve) => running.server.close(() => resolve()));
+    }
+  });
+
+  it('answers the post without waiting long on a slow T3 Code, and keeps the copy fallback', async () => {
+    const linkedThread = vi.fn((): Promise<string | null> => new Promise(() => undefined));
+    const running = await serveWith(new HandOffStore(), { sendToThread: async () => undefined, linkedThread }, 50);
+    try {
+      const started = Date.now();
+      const posted = await send(running.url, '/api/repos/octo/one/canvas-notes', { ticket: 42, body: comment });
+      expect(posted.status).toBe(200);
+      expect(await posted.json()).toEqual({ url: LINK, handOffId: null, linkedThread: false });
+      expect(Date.now() - started).toBeLessThan(2_000);
     } finally {
       await new Promise<void>((resolve) => running.server.close(() => resolve()));
     }
