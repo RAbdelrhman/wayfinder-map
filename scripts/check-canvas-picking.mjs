@@ -432,6 +432,28 @@ try {
           await outlined(box, `${fit} back to title`, name);
         }
         await page.mouse.click(x, y);
+        if (selector === '#card-h') {
+          // Rescale a wrapper only. No pointer input, iframe mutation, or window resize
+          // should be needed to move a mark that was already saved.
+          await settle(() => shown('.cf-el.is-open'), mark => same(mark, box), 'original saved mark');
+          await tablet.evaluate(frame => {
+            const wrapper = frame.parentElement;
+            wrapper.style.transformOrigin = '0 0';
+            wrapper.style.transform = 'scale(0.8)';
+          });
+          const moved = await tablet.boundingBox();
+          assert.ok(moved && Math.abs(moved.width - 320) <= 1, 'the ancestor must actually scale the frame');
+          const after = {
+            left: moved.x + (box.left - frameBox.x) * 0.8, top: moved.y + (box.top - frameBox.y) * 0.8,
+            width: box.width * 0.8, height: box.height * 0.8,
+          };
+          await settle(() => shown('.cf-el.is-open'), mark => same(mark, after), `${fit} ancestor should move the saved mark to ${show(after)}`);
+          await tablet.evaluate(frame => {
+            frame.parentElement.style.removeProperty('transform');
+            frame.parentElement.style.removeProperty('transform-origin');
+          });
+          await settle(() => shown('.cf-el.is-open'), mark => same(mark, box), 'restored saved mark');
+        }
         const { mark } = await saved(`${fit} on ${selector}`);
         assert.ok(same(mark, box), `${fit} saved ${show(mark)}, expected ${show(box)}`);
       }

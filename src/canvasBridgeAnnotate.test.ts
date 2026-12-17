@@ -298,6 +298,25 @@ describe('wrapper hit tests and marks (#213)', () => {
     expect(page.sent('layout').at(-1)?.['marks']).toContainEqual({ id: 1, rect: { ...rect, left: 180, top: 490 } });
   });
 
+  it('asks for saved positions again after only a presentation ancestor changes scale', async () => {
+    const page = boot('<div id="present-view"><div id="wrapper"><iframe id="present-frame"></iframe></div></div>');
+    const frame = document.querySelector<HTMLIFrameElement>('#present-frame')!;
+    const wrapper = document.getElementById('wrapper')!;
+    const child = { postMessage: vi.fn() };
+    Object.defineProperty(frame, 'contentWindow', { value: child });
+    const marks = [{ id: 21, selector: '#item' }];
+    page.from({ type: 'marks', marks });
+    child.postMessage.mockClear();
+    wrapper.style.transform = 'scale(0.625)';
+    await vi.waitFor(() => expect(child.postMessage).toHaveBeenCalledWith({ wf: 1, type: 'marks', marks }, '*'));
+    child.postMessage.mockClear();
+    wrapper.classList.add('actual-size');
+    await vi.waitFor(() => expect(child.postMessage).toHaveBeenCalledWith({ wf: 1, type: 'marks', marks }, '*'));
+    child.postMessage.mockClear();
+    wrapper.dispatchEvent(new Event('transitionend'));
+    expect(child.postMessage).toHaveBeenCalledWith({ wf: 1, type: 'marks', marks }, '*');
+  });
+
   it('lists the named elements on screen for keyboard selection', () => {
     const page = boot('<main><article><h3>Continue</h3><p>Text</p></article><button aria-label="Close">×</button><span>tiny</span></main>');
     for (const el of document.querySelectorAll('main *'))

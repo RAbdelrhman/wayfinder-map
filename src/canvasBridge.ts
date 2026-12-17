@@ -106,8 +106,23 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
     const frame = document.querySelector('#present-frame');
     if (frame) {
       frame.addEventListener('load', queueLayout);
-      // Fit / Actual size can change the outer frame without resizing the option document.
-      new MutationObserver(queueLayout).observe(frame, { attributes: true, attributeFilter: ['style', 'class'] });
+      // Fit can scale the frame or any wrapper without resizing the option document.
+      // Observe the path only. Repainting other parts of the board must not trigger another layout.
+      const changed = (): void => {
+        if (tracking && presentFrame() === frame) queueLayout();
+      };
+      const attributes = new MutationObserver(changed);
+      const sizes = new ResizeObserver(changed);
+      for (let node: Element | null = frame; node; node = node.parentElement) {
+        attributes.observe(node, { attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
+        sizes.observe(node);
+      }
+      // A CSS transition's first layout can still have the old geometry.
+      const settled = (event: Event): void => {
+        if (event.target instanceof Element && event.target.contains(frame)) changed();
+      };
+      document.addEventListener('transitionend', settled, true);
+      document.addEventListener('animationend', settled, true);
     }
     post({ type: 'document', id: documentId });
     post({
