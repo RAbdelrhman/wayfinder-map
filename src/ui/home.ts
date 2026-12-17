@@ -773,5 +773,11 @@ document.addEventListener('click', (event) => {
 });
 
 void show();
+const opened = new URL(location.href);
+if (opened.searchParams.get('linkError') === 'unavailable') {
+  opened.searchParams.delete('linkError');
+  history.replaceState(history.state, '', opened);
+  toast('Wayfinder couldn’t open that link. Check the link and your GitHub account, then try again.', 9000);
+}
 // First launch: the product tour's welcome dialog, until it has been answered (#240).
 if (page.kind === 'home') offerTourOnFirstLaunch(mountTour({ toast, app: need('app') }));

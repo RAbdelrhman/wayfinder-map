@@ -36,11 +36,24 @@ Server lookups honor the configured map label and ticket-type prefix. Ready
 prompts advertise ticket/prototype destinations only after native parent-map
 ownership is established; standalone and body-only tickets retain GitHub links.
 
+Desktop and web can still receive an existing prototype link after a board
+moves out of its map. When GitHub explicitly reports no parent and the issue
+has the prototype label, Wayfinder checks the signed-in account's standalone
+gallery again. Exactly one board must match the repository, issue and path.
+This check excludes tickets listed in map bodies, including archived maps.
+The gallery opens the requested page and item. A pinned standalone link also
+requires a matching ticket in the pinned config and a current gallery entry.
+
+The desktop app resolves a link before changing the main window. Only a local
+app page can replace the current page. On failure the window stays where it
+was, or on Home for a cold launch. A direct browser visit to a broken link
+returns to Home or Prototypes with a notice. API clients keep the error status.
+
 Prototype links without `rev` resolve the current branch commit once on opening.
 Assets and metadata then use that same immutable SHA, so a branch moving during
 the download cannot mix versions. A fixed-revision link uses only that SHA.
 Its board and adjacent config are read from the pinned commit, with the config's
-ticket identity checked against the current owning ticket. It does not require
+ticket identity checked against the current owning ticket. A map-owned pin does not require
 the board, a tile or even the prototype branch to survive in the latest version.
 The existing viewer retains the canonical destination through reload and returns
 to the owning ticket when closed.

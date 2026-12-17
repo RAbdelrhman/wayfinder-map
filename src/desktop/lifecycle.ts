@@ -1,5 +1,5 @@
 import { parseRepoPagePath } from '../repoRoutes.js';
-import { isOpenableLink } from '../appLinks.js';
+import { isOpenableLink, wayfinderOpenPath } from '../appLinks.js';
 import { parseObjectWebPath } from '../objectLinks.js';
 
 export class DesktopLifecycle {
@@ -37,8 +37,29 @@ export function isInternalUrl(target: string, expectedOrigin: string | null): bo
  */
 export function isAppPageUrl(target: string, expectedOrigin: string | null): boolean {
   if (!isInternalUrl(target, expectedOrigin)) return false;
-  const { pathname, search } = new URL(target);
-  return ['/', '/new-map', '/settings', '/prototypes'].includes(pathname) || parseRepoPagePath(pathname) !== null || parseObjectWebPath(pathname + search) !== null;
+  const { pathname, username, password } = new URL(target);
+  return !username && !password && (['/', '/new-map', '/settings', '/prototypes'].includes(pathname) || parseRepoPagePath(pathname) !== null);
+}
+
+/** Native, HTTPS and in-app links all go through the same destination check. */
+export function desktopLinkPath(value: string, origin: string | null): string | null {
+  if (!isInternalUrl(value, origin)) return wayfinderOpenPath(value);
+  const { pathname, search, username, password, hash } = new URL(value);
+  const path = pathname + search;
+  return !username && !password && !hash && parseObjectWebPath(path) ? path : null;
+}
+
+/** /open is a resolver. Never put its error body or an unchecked redirect in the window. */
+export async function resolveAppPage(path: string, origin: string, signal: AbortSignal): Promise<string | null> {
+  const target = new URL(path, origin);
+  if (isAppPageUrl(target.href, origin)) return target.href;
+  if (!isInternalUrl(target.href, origin) || !parseObjectWebPath(path)) return null;
+  const response = await fetch(target, { redirect: 'manual', signal, headers: { Accept: 'application/json' } });
+  await response.body?.cancel();
+  const location = response.headers.get('location');
+  if (response.status !== 302 || !location) return null;
+  const page = new URL(location, origin);
+  return isAppPageUrl(page.href, origin) ? page.href : null;
 }
 
 /**

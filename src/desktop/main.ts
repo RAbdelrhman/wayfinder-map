@@ -8,14 +8,14 @@ import { startWayfinder } from '../runtime.js';
 import type { WayfinderRuntime } from '../runtime.js';
 import { startServer } from '../server.js';
 import { AUTO_UPDATE_ENABLED } from '../version.js';
-import { DESKTOP_PORT, DesktopLifecycle, allowsPermissionRequest, isAppPageUrl, isInternalUrl, isSafeExternalUrl, startOnStablePort } from './lifecycle.js';
+import { DESKTOP_PORT, DesktopLifecycle, allowsPermissionRequest, desktopLinkPath, isAppPageUrl, isInternalUrl, isSafeExternalUrl, resolveAppPage, startOnStablePort } from './lifecycle.js';
 import { startAutoUpdates } from './updater.js';
 import type { DesktopUpdaterHandle } from './updater.js';
 import { shouldEnableUpdates } from './updaterPolicy.js';
 import { notificationBadgePng } from './notificationBadge.js';
 import { mapPath } from '../repoRoutes.js';
 import type { DesktopNotification } from '../notifications.js';
-import { nativeThreadLink, wayfinderOpenPath } from '../appLinks.js';
+import { nativeThreadLink } from '../appLinks.js';
 
 const TRAY_ICON = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAFSSURBVDhPjVOhbsMwEA0sLByyBwf3CYWDlUrGWjhNm29wpNLYQD9gcKrUfygKCRkcqTQYKaSJXTUqqKYq4E3npGnsNOpOeoriu/fe2T4HQUdIyvuSzMDiMbvy850hKZsIZWJJBk0IMmupsle/vg52FGSWPtGHIPMlaX3t84P/kGsRZb7lOO7VZKnSB7/oEgRt3k/uSudlYou5BpJwa4tGYQHoPUacWxwAHDB1hPJ+wPtpKk9XAFa7WgwoMJ9VYnbd6WQQSEqHziI7setsjwQFEg1Ei1KYv66AfrHX5ixWxHl4sI7snIR7RFUnTi1fq6Ts1lU9tl452r3jdBYO0uHxCn+bCXsOteMOEf+29496QgVtPlrJC+C5Oc3BOO4J0j9+URfsWPvvg8/CJs4QHDLPzHN255CPYd+DMp8+qeG8bDmfi3K47Hy8WSh9L5/MjV/H8QcYxvxKVQ6UNgAAAABJRU5ErkJggg==';
 
@@ -28,27 +28,41 @@ let startupPromise: Promise<void> | null = null;
 let stopUpdates = (): void => undefined;
 let unreadNotifications = 0;
 let pendingMapUrl: string | null = null;
-let mapNavigation = Promise.resolve();
-let mapLinkVersion = 0;
+let pendingLookup: AbortController | null = null;
 
-function receiveMapLink(value: string): void {
-  const target = wayfinderOpenPath(value);
-  if (target === null) return;
-  mapLinkVersion++;
+function receiveMapLink(value: string): boolean {
+  const target = desktopLinkPath(value, runtimeOrigin);
+  if (target === null) return false;
+  pendingLookup?.abort();
   pendingMapUrl = target;
-  if (startupPromise === null) openPendingMap();
+  if (startupPromise === null) void openPendingMap();
+  return true;
 }
 
-function openPendingMap(): void {
+async function openPendingMap(): Promise<void> {
   if (pendingMapUrl === null || mainWindow === null || runtimeOrigin === null) return;
   const path = pendingMapUrl;
   pendingMapUrl = null;
-  const target = new URL(path, runtimeOrigin).href;
-  const version = mapLinkVersion;
-  mapNavigation = mapNavigation.then(() => mainWindow?.loadURL(target)).then(showWindow).catch(() => {
-    // A failed navigation is not evidence the destination opened. Keep it for a retry.
-    if (mapLinkVersion === version) pendingMapUrl ??= path;
-  });
+  const lookup = new AbortController();
+  pendingLookup = lookup;
+  const origin = runtimeOrigin;
+  const current = (): boolean => !lookup.signal.aborted && !lifecycle.isQuitting && runtimeOrigin === origin;
+  try {
+    const target = await resolveAppPage(path, origin, AbortSignal.any([lookup.signal, AbortSignal.timeout(45_000)]));
+    if (!current()) return;
+    if (!target) throw new Error('Unavailable destination');
+    await mainWindow.loadURL(target);
+    if (current()) showWindow();
+  } catch {
+    if (!current()) return;
+    showWindow();
+    void dialog.showMessageBox(mainWindow, {
+      type: 'info', title: 'Wayfinder', message: 'Wayfinder couldn’t open that link.',
+      detail: 'Check the link and your GitHub account, then try again.',
+    });
+  } finally {
+    if (pendingLookup === lookup) pendingLookup = null;
+  }
 }
 
 function escapeHtml(value: string): string {
@@ -97,6 +111,7 @@ function showDesktopNotification(notification: DesktopNotification): void {
   const native = new Notification({ title: notification.title, body: notification.body, icon: applicationIcon() });
   native.on('click', () => {
     if (mainWindow === null || runtimeOrigin === null) return;
+    pendingLookup?.abort();
     const target = new URL(mapPath(notification.repo, notification.mapNumber), runtimeOrigin);
     target.searchParams.set('view', 'map');
     target.searchParams.set('ticket', String(notification.ticketNumber));
@@ -108,11 +123,13 @@ function showDesktopNotification(notification: DesktopNotification): void {
 
 function navigate(path: '/' | '/new-map'): void {
   if (mainWindow === null || runtimeOrigin === null) return;
+  pendingLookup?.abort();
   void mainWindow.loadURL(new URL(path, runtimeOrigin).toString());
   showWindow();
 }
 
 async function quitApplication(): Promise<void> {
+  pendingLookup?.abort();
   stopUpdates();
   await lifecycle.quit(async () => {
     await runtime?.close();
@@ -145,19 +162,20 @@ function installNavigationBoundary(window: BrowserWindow): void {
       void startRuntime();
       return;
     }
-    if (wayfinderOpenPath(target) !== null) {
+    if (receiveMapLink(target)) {
       event.preventDefault();
-      receiveMapLink(target);
       return;
     }
-    if (isAppPageUrl(target, runtimeOrigin)) return;
+    if (isAppPageUrl(target, runtimeOrigin)) {
+      pendingLookup?.abort();
+      return;
+    }
     event.preventDefault();
     // A raw file opened in the window strands it: there is no menu, Back or Escape to leave.
     if (!isInternalUrl(target, runtimeOrigin) && isSafeExternalUrl(target)) void shell.openExternal(nativeThreadLink(target) ?? target);
   });
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (wayfinderOpenPath(url) !== null) receiveMapLink(url);
-    else if (!isInternalUrl(url, runtimeOrigin) && isSafeExternalUrl(url)) void shell.openExternal(nativeThreadLink(url) ?? url);
+    if (!receiveMapLink(url) && !isInternalUrl(url, runtimeOrigin) && isSafeExternalUrl(url)) void shell.openExternal(nativeThreadLink(url) ?? url);
     return { action: 'deny' };
   });
 }
@@ -184,6 +202,8 @@ function createWindow(): BrowserWindow {
   window.on('close', (event) => {
     if (!lifecycle.shouldHideOnWindowClose()) return;
     event.preventDefault();
+    pendingLookup?.abort();
+    pendingMapUrl = null;
     window.hide();
   });
   window.once('ready-to-show', showWindow);
@@ -269,7 +289,7 @@ async function startRuntime(): Promise<void> {
     }
   })().finally(() => {
     startupPromise = null;
-    openPendingMap();
+    void openPendingMap();
   });
   return startupPromise;
 }

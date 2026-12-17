@@ -633,7 +633,8 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
     const request = ++galleryRequest;
     const sources = [...repositories];
     if (currentRepo) sources.push(currentRepo);
-    if (galleryScope) sources.push(galleryScope);
+    // Discovery deduplicates case-insensitively. Keep the link's spelling for its exact canvas URL.
+    if (galleryScope) sources.unshift(galleryScope);
     gallery = { ...gallery, loading: true, failures: [] };
     options.onGallery?.(gallery);
     const result = await readGallery(sources, getJson, refresh);

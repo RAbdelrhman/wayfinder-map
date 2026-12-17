@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { Config } from './config.js';
-import { PROTOTYPE_HOST_VERSION } from './prototypes.js';
+import { PROTOTYPE_HOST_VERSION, prototypeFileUrl } from './prototypes.js';
 import type { HomeState } from './home.js';
 import { DEFAULT_PROGRESS_SETTINGS, ProgressError } from './progress.js';
 import type { ProgressState } from './progress.js';
@@ -288,6 +288,72 @@ describe('repository-scoped server', () => {
     try {
       for (const path of ['/open/map/map-node', '/open/ticket/proto-node', `/open/prototype/proto-node?canvas=prototypes%2Fold%2Findex.html&rev=${'a'.repeat(40)}`]) {
         expect((await fetch(running.url + path, { redirect: 'manual' })).status).toBe(302);
+      }
+    } finally { await closeServer(running.server); }
+  });
+  it('opens a former map prototype through the current standalone gallery with its exact screen', async () => {
+    const board = { repo: 'octo/one', branch: 'prototype/453-review', sha: 'b'.repeat(40), issue: 453,
+      board: 'prototypes/453-review/index.html', title: 'Review', poster: null, updatedAt: null, pages: 2, options: 3 };
+    const node = { __typename: 'Issue', id: 'proto-node', number: 453, parent: null, body: '', author: { login: 'octo' },
+      repository: { nameWithOwner: board.repo }, labels: { nodes: [{ name: 'wayfinder:prototype' }], pageInfo: { hasNextPage: false } } };
+    const lookup = vi.fn(async (): Promise<unknown> => node);
+    const discover = vi.fn(async () => [board]);
+    let account = home.account;
+    const running = await startServer({ config, repo: null, template: DEFAULT_TEMPLATE, workspaceRoot: null, t3,
+      lookupObjectNode: lookup, standaloneReader: discover, accountReader: async () => account });
+    try {
+      const query = new URLSearchParams({ canvas: board.board, page: 'current', item: 'CheckProtection' });
+      const url = `${running.url}/open/prototype/proto-node?${query}`;
+      const open = () => fetch(url, { redirect: 'manual' });
+      const result = await open();
+      expect(result.status).toBe(302);
+      const location = new URL(result.headers.get('location')!, running.url);
+      expect(location.pathname).toBe('/prototypes');
+      expect(Object.fromEntries(location.searchParams)).toEqual({
+        repo: board.repo, canvas: prototypeFileUrl(board.repo, board.branch, board.board, board.sha), canvasPage: 'current', canvasItem: 'CheckProtection',
+      });
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(discover).toHaveBeenCalledWith(board.repo);
+      // A missing or different board, including a legacy map ticket filtered out by discovery, cannot reuse the first result.
+      for (const list of [[], [{ ...board, issue: 99 }], [{ ...board, board: 'prototypes/453-other/index.html' }], [{ ...board, repo: 'octo/other' }]]) {
+        discover.mockResolvedValueOnce(list);
+        expect((await open()).status).toBe(404);
+      }
+      discover.mockClear();
+      for (const patch of [{ parent: undefined }, { parent: {} }, { labels: { nodes: [], pageInfo: { hasNextPage: false } } },
+        { labels: { nodes: [{ name: 'wayfinder:map' }, { name: 'wayfinder:prototype' }], pageInfo: { hasNextPage: false } } },
+        { labels: { nodes: [{ name: 'wayfinder:prototype' }], pageInfo: { hasNextPage: true } } }]) {
+        lookup.mockResolvedValueOnce({ ...node, ...patch });
+        expect((await open()).status).toBe(404);
+      }
+      expect((await fetch(`${running.url}/open/ticket/proto-node`, { redirect: 'manual' })).status).toBe(404);
+      expect(discover).not.toHaveBeenCalled();
+      // Neither an in-flight read nor its cache can open a board after the user signs out.
+      discover.mockImplementationOnce(async () => {
+        account = { ...account, status: 'signed-out', login: null };
+        await fetch(running.url + '/api/auth/status?refresh=1');
+        return [board];
+      });
+      expect((await open()).status).toBe(404);
+      expect((await open()).status).toBe(404);
+      expect(discover).toHaveBeenCalledOnce();
+    } finally { await closeServer(running.server); }
+  });
+  it('keeps broken browser links inside Wayfinder and preserves errors for API clients', async () => {
+    const running = await startServer({ config, repo: null, template: DEFAULT_TEMPLATE, workspaceRoot: null, t3,
+      lookupObjectNode: async id => { if (id === 'offline') throw new Error('private detail'); return null; } });
+    try {
+      for (const [path, status, page] of [
+        ['/open/unknown/id', 400, '/'], ['/open/map/unknown', 404, '/'], ['/open/ticket/offline', 502, '/'],
+        ['/open/prototype/missing?canvas=prototypes/a/index.html', 404, '/prototypes'],
+      ] as const) {
+        const api = await fetch(running.url + path, { redirect: 'manual' });
+        expect(api.status).toBe(status);
+        expect(await api.json()).toHaveProperty('error');
+        const nav = await fetch(running.url + path, { headers: { Accept: 'text/html,application/xhtml+xml' }, redirect: 'manual' });
+        expect(nav.status).toBe(302);
+        expect(nav.headers.get('location')).toBe(page + '?linkError=unavailable');
+        expect(nav.headers.get('cache-control')).toBe('no-store');
       }
     } finally { await closeServer(running.server); }
   });
