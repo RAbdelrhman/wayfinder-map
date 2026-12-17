@@ -1,0 +1,41 @@
+/*
+  #392 page 2, on the shipped canvas viewer (vw-*, cf-* in src/ui/styles.css).
+  The prototype strip and focus rules come from sidebar.css; this file adds the host and the
+  new destination pieces (p392-to, p392-where, p392-next).
+*/
+@import url('sidebar.css');
+.p392-host { position: relative; flex: 1; min-height: 0; }
+.p392-vw { position: absolute; inset: 0; }
+.p392-canvas { display: flex; flex-direction: column; background: var(--plane); }
+.p392-art { position: relative; flex: 1; min-height: 0; overflow: hidden; padding: 26px; }
+.p392-poster.is-art { height: 100%; aspect-ratio: auto; border-radius: 10px; border: 1px solid var(--hairline); background-size: 18px 18px; }
+.p392-poster.is-art > i { border-radius: 10px; box-shadow: inset 0 26px 0 color-mix(in srgb, hsl(var(--h) 62% 52%) 24%, var(--surface-1)); }
+.p392-art .cf-layer { pointer-events: none; }
+.p392-art .cf-layer > * { pointer-events: auto; }
+.p392 .cf-sm { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.p392 .cf-sm .i { width: 14px; height: 14px; }
+.p392 a.ghost { text-decoration: none; }
+.p392 .cf-panel .cf-gh-head .cf-sm { flex: none; padding: 3px 8px; }
+
+/* F2: the destination chip before posting, neutral rather than "done" */
+.cf-chip.p392-to { background: var(--wash); color: var(--text-secondary); border: 1px solid var(--baseline); }
+.cf-chip.p392-to.is-t3 { border-style: dashed; }
+
+/* F2: the destination block at the top of the panel */
+.p392-where { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--baseline); border-radius: 10px; background: var(--plane); }
+.p392-where.is-t3 { border-style: dashed; }
+.p392-where-ic { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--wash); color: var(--text-secondary); }
+.p392-where-ic .i { width: 15px; height: 15px; }
+.p392-where-t { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.p392-where-t b { font-size: 13.5px; }
+.p392-where-t > span:last-child { color: var(--text-secondary); line-height: 1.45; }
+.p392-where > .ghost { flex: none; }
+.p392-next { display: grid; gap: 6px; padding: 12px; border-radius: 10px; background: color-mix(in srgb, var(--state-claimed) 10%, transparent); }
+.p392-next span { color: var(--text-secondary); line-height: 1.45; }
+.p392-next .cf-bar-row { margin-top: 4px; }
+
+.p392-spin { display: inline-block; width: 13px; height: 13px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: p392-spin 0.8s linear infinite; }
+@keyframes p392-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .p392-spin { animation: none; border-right-color: currentColor; opacity: 0.6; } }
+.p392-where-t .cf-bar-row { margin-top: 6px; }
+.p392 #p392-h:focus, .p392 #cf-bar-h:focus { outline: none; }

@@ -1,0 +1,124 @@
+/*
+  #392 page 1. Tokens and components come from src/ui/styles.css as shipped (app, navigation,
+  side, tree, nav-tree, kids, row, twist, mini, rail-btn, nav-popover, menu-item, nav-footer,
+  topbar, scope, sheet, wf-head, proto-tile, proto-thumb, empty, segmented, ghost, primary).
+  This file holds the prototype strip, shell glue for a static page and the new p392 pieces.
+*/
+body.p392 { overflow: hidden; }
+#root { height: 100%; display: flex; flex-direction: column; }
+.p392-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------- prototype-only strip ---------- */
+.p392-proto { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-height: 39px; padding: 6px 14px; font-size: 12px; color: var(--text-secondary); border-bottom: 1px dashed var(--baseline); background: repeating-linear-gradient(-45deg, var(--wash) 0 6px, transparent 6px 12px), var(--plane); }
+.p392-proto b { color: var(--text-primary); font-weight: 600; }
+.p392-proto .grow { flex: 1; }
+.p392-proto label { display: inline-flex; align-items: center; gap: 6px; }
+.p392-proto select, .p392-proto > button { height: 26px; padding: 0 8px; font: inherit; font-size: 12px; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--hairline); border-radius: 6px; }
+.p392-proto .segmented { padding: 2px; }
+.p392-proto .seg { padding: 2px 9px; font-size: 12px; }
+
+/* ---------- shell glue ---------- */
+.p392-app { flex: 1; min-height: 0; }
+.p392-app .main { min-height: 0; }
+
+/* Focus is always visible. Tree rows sit in a scrolling box, so their ring is drawn inside. */
+.p392 :is(a, button, select, [tabindex='0']):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.p392 .tree :is(.row, .row-link, .twist, .nav-retry):focus-visible,
+.p392 .nav-popover .menu-item:focus-visible,
+.p392 .proto-thumb:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.p392 .tree .row:has(> .row-link:focus-visible, > .twist:focus-visible) { background: var(--wash); }
+.p392 main:focus { outline: 0; }
+
+/* A repository group in the Prototypes tree toggles, so its label is a button styled as the row link. */
+.p392-row-btn { padding: 0; border: 0; background: none; font: inherit; text-align: left; border-radius: 6px; }
+
+/* ---------- where notes go: GitHub issue (outlined, ring) or T3 Code only (filled, bolt) ---------- */
+.p392-dest { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px 0 4px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.p392-dest .i { width: 11px; height: 11px; }
+.p392-dest.is-gh { color: var(--text-secondary); border: 1px solid var(--baseline); }
+.p392-dest.is-t3 { color: var(--text-secondary); background: var(--wash); border: 1px dashed var(--baseline); }
+.p392-dest.is-lg { height: 26px; padding: 0 10px 0 8px; gap: 6px; font-size: 12.5px; }
+.p392-dest.is-lg .i { width: 14px; height: 14px; }
+.row.is-on .p392-dest, .menu-item.is-on .p392-dest { color: var(--text-primary); }
+
+/* ---------- B: the row's failure mark ---------- */
+.p392-warn-dot { margin-left: auto; display: inline-grid; place-items: center; color: var(--handoff-needs-you); }
+.p392-warn-dot .i { width: 14px; height: 14px; }
+.p392-rail-alert { position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 999px; background: var(--handoff-needs-you); box-shadow: 0 0 0 2px var(--surface-1); }
+
+/* ---------- C: recent rows ---------- */
+.p392-recent-list .row.p392-all-row { color: var(--text-secondary); margin-top: 2px; }
+.p392-recent-list .row.p392-all-row.is-on { color: var(--text-primary); }
+
+/* ---------- folded rail ---------- */
+.p392-rail-protos { flex: none; padding-bottom: 4px; }
+.nav-flyout { width: 340px; }
+.nav-flyout .menu-item .p392-dest { margin-left: auto; }
+
+/* ---------- skeleton bones ---------- */
+.p392-bone { display: block; height: 10px; margin: 4px 0; border-radius: 5px; background: linear-gradient(90deg, var(--wash), color-mix(in srgb, var(--text-muted) 16%, transparent), var(--wash)); background-size: 200% 100%; animation: p392-shine 1.3s ease-in-out infinite; }
+.nav-tree-status .p392-bone { width: 100%; }
+@keyframes p392-shine { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .p392-bone { animation: none; } }
+
+/* ---------- poster: a small drawing of a board, in tokens ---------- */
+.p392-poster { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; background-color: var(--plane); background-image: radial-gradient(circle, var(--gridline) 1px, transparent 1.2px); background-size: 12px 12px; }
+.p392-poster > b { position: absolute; left: 0; right: 0; top: 0; height: 9%; background: var(--surface-1); border-bottom: 1px solid var(--hairline); }
+.p392-poster > i { position: absolute; border-radius: 6px; background: var(--surface-1); border: 1px solid var(--hairline); box-shadow: inset 0 14px 0 color-mix(in srgb, hsl(var(--h) 62% 52%) 26%, var(--surface-1)); }
+.p392-poster.is-tiny { width: 48px; flex: none; border-radius: 4px; border: 1px solid var(--hairline); background-size: 5px 5px; }
+.p392-poster.is-tiny > i { border-radius: 2px; box-shadow: inset 0 3px 0 color-mix(in srgb, hsl(var(--h) 62% 52%) 30%, var(--surface-1)); }
+.proto-thumb .p392-poster { position: absolute; inset: 0; height: 100%; }
+
+/* ---------- pages ---------- */
+.p392 .page { background: var(--plane); }
+.p392-head-ic { width: 40px; height: 40px; display: grid; place-items: center; flex: none; border-radius: 10px; background: var(--surface-1); border: 1px solid var(--hairline); color: var(--text-secondary); }
+.p392-head-ic .i { width: 20px; height: 20px; }
+.p392-filter { display: inline-flex; flex-wrap: wrap; margin-bottom: 18px; }
+.p392-filter .badge { padding: 0 6px; }
+.p392-group + .p392-group { margin-top: 26px; }
+.p392-group-h { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 14px; font-weight: 600; }
+.p392-group-h .nav-tree-count { margin-left: 0; }
+.p392-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
+.p392 .proto-tile-foot { flex-wrap: wrap; gap: 10px; }
+.p392 .proto-tile-body h2 a:focus-visible { outline-offset: 2px; border-radius: 3px; }
+.p392-skel .proto-thumb { background: var(--wash); }
+.p392-empty .i { width: 28px; height: 28px; margin-bottom: 8px; color: var(--text-muted); }
+.p392-empty p { max-width: 520px; margin-inline: auto !important; }
+.p392-failure { display: flex; align-items: center; gap: 12px; padding: 12px 14px; font-size: 13px; border-radius: 10px; background: color-mix(in srgb, var(--state-failed) 7%, var(--surface-1)); border: 1px solid color-mix(in srgb, var(--state-failed) 45%, var(--hairline)); }
+.p392-failure > .i { width: 18px; height: 18px; color: var(--state-failed); }
+.p392-failure .grow { flex: 1; display: grid; gap: 2px; }
+.p392-failure span { color: var(--text-secondary); }
+
+.p392-home .p392-ghost-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.p392-home .p392-ghost-cards i { height: 150px; border-radius: 12px; border: 1px dashed var(--gridline); }
+
+/* the opened prototype (stand-in for the canvas viewer) */
+.p392-open { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; padding: 24px 28px; align-items: start; }
+.p392-stage { position: relative; display: block; padding: 0; border: 1px solid var(--hairline); border-radius: 12px; overflow: hidden; background: none; cursor: pointer; box-shadow: var(--shadow-preview); }
+.p392-stage:hover .proto-open, .p392-stage:focus-visible .proto-open { opacity: 1; transform: none; }
+.p392-facts { display: grid; gap: 14px; padding: 18px; border-radius: 12px; background: var(--surface-1); border: 1px solid var(--hairline); }
+.p392-facts h1 { margin: 0; font-size: 18px; line-height: 1.3; letter-spacing: -0.01em; }
+.p392-facts > p { margin: -6px 0 0; display: flex; align-items: center; gap: 6px; }
+.p392-fact { display: grid; gap: 3px; }
+.p392-k { color: var(--text-muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.p392-v { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.p392-v .i { width: 15px; height: 15px; color: var(--text-secondary); }
+.p392-fact code { justify-self: start; overflow-wrap: anywhere; }
+.p392-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.p392-note { margin: 0; }
+.p392-scopes .scope .i { width: 14px; height: 14px; color: var(--text-muted); }
+.p392-crumb { text-decoration: none; color: var(--text-secondary); }
+
+/* C: the All prototypes table */
+.p392-filters { justify-content: space-between; margin-bottom: 14px; }
+.p392-filters .seg .i { width: 13px; height: 13px; }
+.p392-table { width: 100%; border-collapse: collapse; background: var(--surface-1); border: 1px solid var(--hairline); border-radius: 12px; overflow: hidden; font-size: 13px; }
+.p392-table th { padding: 9px 14px; text-align: left; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); border-bottom: 1px solid var(--hairline); }
+.p392-table td { padding: 8px 14px; border-bottom: 1px solid var(--hairline); color: var(--text-secondary); white-space: nowrap; }
+.p392-table tr:last-child td { border-bottom: 0; }
+.p392-table tbody tr:hover { background: var(--wash); }
+.p392-cell-title { display: flex; align-items: center; gap: 10px; color: var(--text-primary); font-weight: 600; text-decoration: none; white-space: normal; }
+.p392-cell-title:hover span { color: var(--accent-text); text-decoration: underline; }
+.p392-cell-repo { display: inline-flex; align-items: center; gap: 6px; }
+.p392-table.is-skel { display: grid; gap: 0; }
+.p392-tr { display: grid; grid-template-columns: 3fr 1fr 1fr; gap: 20px; padding: 14px; border-bottom: 1px solid var(--hairline); }
