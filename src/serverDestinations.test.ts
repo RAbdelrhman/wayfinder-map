@@ -13,14 +13,28 @@ const github: { maps: WayfinderMap[]; refs: string[]; down: boolean } = { maps: 
 const SHA = 'c'.repeat(40);
 const BOARD = 'prototypes/canvas/index.html';
 
-const fetchMapDetails = vi.fn(async (_options: unknown, unread: readonly WayfinderMap[]) => ({
-  maps: unread.map((candidate) => {
+/** Reads that wait until the test lets them finish. Each read takes the next hold queued for its kind. */
+const holds: { listing: Promise<void>[]; details: Promise<void>[] } = { listing: [], details: [] };
+function hold(kind: keyof typeof holds): () => void {
+  let release = (): void => undefined;
+  holds[kind].push(new Promise<void>((resolve) => { release = resolve; }));
+  return release;
+}
+
+/** Reads GitHub as it is when the read starts, then waits for its hold. */
+const fetchMapDetails = vi.fn(async (_options: unknown, unread: readonly WayfinderMap[]) => {
+  const maps = unread.map((candidate) => {
     const live = github.maps.find((map) => map.number === candidate.number) ?? candidate;
     return { ...candidate, tickets: live.tickets, outside: live.outside, ticketsLoaded: true };
-  }),
-  warnings: [],
-}));
-const fetchPrototypes = vi.fn(async (repo: string, map: WayfinderMap): Promise<Prototype[]> =>
+  });
+  await holds.details.shift();
+  return { maps, warnings: [] };
+});
+const fetchPrototypes = vi.fn(async (repo: string, map: WayfinderMap): Promise<Prototype[]> => {
+  if (github.down) throw new Error('GitHub unavailable');
+  return prototypesOn(repo, map);
+});
+const prototypesOn = (repo: string, map: WayfinderMap): Prototype[] =>
   branchesByMap(github.refs, [map]).flatMap(({ branches }) => branches.map((branch) => ({
     branch,
     sha: SHA,
@@ -33,7 +47,7 @@ const fetchPrototypes = vi.fn(async (repo: string, map: WayfinderMap): Promise<P
     canvases: [BOARD],
     preview: BOARD,
     verdict: null,
-  }))));
+  })));
 
 vi.mock('./github.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('./github.js')>(),
@@ -72,14 +86,18 @@ const withNew = [...done.slice(0, 1), ticket(391, true), ticket(392, true, 'prot
 const mapNode = { __typename: 'Issue', id: 'map-node', number: 205, body: '', author: { login: 'octo' }, repository: { nameWithOwner: 'octo/one' }, labels: { nodes: [{ name: 'wayfinder:map' }], pageInfo: { hasNextPage: false } } };
 const ticketNode = (number: number) => ({ ...mapNode, id: `ticket-${String(number)}`, number, labels: { nodes: [{ name: 'wayfinder:prototype' }], pageInfo: { hasNextPage: false } }, parent: mapNode });
 
-/** The map list leaves an archived map's tickets unread, as `fetchMaps` does. */
+/** The map list leaves an archived map's tickets unread, as `fetchMaps` does. It reads GitHub as it is when it starts. */
 const fetcher = vi.fn(async () => {
-  if (github.down) throw new Error('GitHub unavailable');
-  return { maps: github.maps.map((candidate) => (candidate.ticketsLoaded ? { ...candidate } : { ...candidate, tickets: [] })), warnings: [] };
+  const down = github.down;
+  const maps = github.maps.map((candidate) => (candidate.ticketsLoaded ? { ...candidate } : { ...candidate, tickets: [] }));
+  await holds.listing.shift();
+  if (down) throw new Error('GitHub unavailable');
+  return { maps, warnings: [] };
 });
 
-async function serve(): Promise<Awaited<ReturnType<typeof startServer>>> {
+async function serve(extra: Partial<Parameters<typeof startServer>[0]> = {}): Promise<Awaited<ReturnType<typeof startServer>>> {
   return startServer({
+    ...extra,
     config, repo: null, template: 'prompt', workspaceRoot: null, t3,
     handOffStore: new HandOffStore(),
     mapWatchStore: { load: async () => null, save: async () => undefined },
@@ -98,8 +116,13 @@ const mapOf = async (running: Awaited<ReturnType<typeof startServer>>): Promise<
 const canvasTarget = (number: number, branch: string): string =>
   `/repos/octo/one/maps/205?${new URLSearchParams({ ticket: String(number), canvas: prototypeFileUrl('octo/one', branch, BOARD, SHA) })}`;
 
+const settledWithin = async <T>(promise: Promise<T>, ms: number): Promise<T | 'pending'> =>
+  Promise.race([promise, new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), ms))]);
+
 afterEach(() => {
   github.down = false;
+  holds.listing = [];
+  holds.details = [];
   fetcher.mockClear();
   fetchMapDetails.mockClear();
   fetchPrototypes.mockClear();
@@ -165,16 +188,106 @@ describe('a destination link onto a map the cache has out of date', () => {
     } finally { await close(running); }
   });
 
-  it('keeps the last known map when the re-read fails', async () => {
+  it('keeps the last known map and canvas when GitHub is down', async () => {
     github.maps = [map(withNew, finished)];
     github.refs = ['refs/heads/prototype/392-new-canvas'];
     const running = await serve();
     try {
       await mapOf(running);
+      expect((await openCanvas(running, 392)).status).toBe(302);
       github.down = true;
       const response = await openCanvas(running, 392);
       expect(response.status).toBe(302);
+      expect(response.headers.get('location')).toBe(canvasTarget(392, 'prototype/392-new-canvas'));
       expect((await mapOf(running)).settled).toEqual(finished);
+    } finally { await close(running); }
+  });
+
+  it('waits for a read started after the link instead of joining an older one', async () => {
+    github.maps = [map(done, finished)];
+    github.refs = ['refs/heads/prototype/392-new-canvas'];
+    const running = await serve();
+    try {
+      await mapOf(running);
+      const release = hold('listing');
+      const older = fetch(`${running.url}/api/repos/octo/one/snapshot?refresh=1`);
+      await vi.waitFor(() => { expect(fetcher).toHaveBeenCalledTimes(2); });
+      github.maps = [map(withNew, null)];
+      const response = openCanvas(running, 392);
+      // Let the link reach the re-read while the older read is still out.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      release();
+      await older;
+      expect((await response).headers.get('location')).toBe(canvasTarget(392, 'prototype/392-new-canvas'));
+      expect((await mapOf(running)).settled).toBeNull();
+    } finally { await close(running); }
+  });
+
+  it('waits for the first live read rather than answering from a saved snapshot', async () => {
+    github.maps = [map(withNew, null)];
+    github.refs = ['refs/heads/prototype/392-new-canvas'];
+    const saved: MapSnapshot = { repo: 'octo/one', fetchedAt: since, maps: [map(withNew, null)], hiddenMaps: 0, publicMaps: [], warnings: [] };
+    const running = await serve({ snapshotCache: { persistence: { load: async () => structuredClone(saved), save: async () => undefined }, identity: async () => 'github.com/octo' } });
+    try {
+      const release = hold('listing');
+      await fetch(`${running.url}/api/repos/octo/one/snapshot`);
+      await vi.waitFor(() => { expect(fetcher).toHaveBeenCalledTimes(1); });
+      const response = openCanvas(running, 392);
+      expect(await settledWithin(response, 200)).toBe('pending');
+      release();
+      expect((await response).headers.get('location')).toBe(canvasTarget(392, 'prototype/392-new-canvas'));
+    } finally { await close(running); }
+  });
+
+  it('does not let a ticket read from before the re-read fill the re-read map', async () => {
+    const closed: MapSettlement = { reason: 'closed', since };
+    github.maps = [map([ticket(300, false)], closed, false)];
+    github.refs = ['refs/heads/prototype/392-new-canvas'];
+    const running = await serve();
+    try {
+      await fetch(`${running.url}/api/repos/octo/one/snapshot`);
+      const releaseOlder = hold('details');
+      const releaseLink = hold('details');
+      const page = fetch(`${running.url}/api/repos/octo/one/snapshot?map=205`);
+      await vi.waitFor(() => { expect(fetchMapDetails).toHaveBeenCalledTimes(1); });
+      github.maps = [map([ticket(300, false), ticket(392, true, 'prototype')], closed, false)];
+      const response = openCanvas(running, 392);
+      await vi.waitFor(() => { expect(fetchMapDetails).toHaveBeenCalledTimes(2); });
+      releaseOlder();
+      await page;
+      releaseLink();
+      expect((await response).headers.get('location')).toBe(canvasTarget(392, 'prototype/392-new-canvas'));
+    } finally { await close(running); }
+  });
+
+  it('opens from the cached map when the re-read does not answer in time', async () => {
+    github.maps = [map(withNew, finished)];
+    github.refs = ['refs/heads/prototype/392-new-canvas'];
+    const running = await serve({ destinationReadMs: 100 });
+    try {
+      await mapOf(running);
+      const stuck = hold('listing');
+      const response = await settledWithin(openCanvas(running, 392), 2_000);
+      stuck();
+      expect(response).not.toBe('pending');
+      expect((response as Response).headers.get('location')).toBe(canvasTarget(392, 'prototype/392-new-canvas'));
+      expect((await mapOf(running)).settled).toEqual(finished);
+    } finally { await close(running); }
+  });
+});
+
+describe('a link onto a map archived by hand', () => {
+  it('re-reads once for a ticket the map does not have, not on every open', async () => {
+    const manual: MapSettlement = { reason: 'manual', since };
+    github.maps = [map(done, manual)];
+    const running = await serve();
+    try {
+      await mapOf(running);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      for (let open = 0; open < 3; open += 1) {
+        expect((await fetch(`${running.url}/open/ticket/ticket-392`, { redirect: 'manual' })).headers.get('location')).toBe('/repos/octo/one/maps/205?ticket=392');
+      }
+      expect(fetcher).toHaveBeenCalledTimes(2);
     } finally { await close(running); }
   });
 });
