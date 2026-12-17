@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.32](https://github.com/RAbdelrhman/wayfinder-map/compare/v0.2.31...v0.2.32) (2026-12-17)
+
+
+### Bug Fixes
+
+* open standalone prototype links and keep Wayfinder usable when links fail ([#409](https://github.com/RAbdelrhman/wayfinder-map/issues/409)) ([51a08d2](https://github.com/RAbdelrhman/wayfinder-map/commit/51a08d28c2e38ef6aafc7d663831a90b7eebff11))
+
 ## [0.2.31](https://github.com/RAbdelrhman/wayfinder-map/compare/v0.2.30...v0.2.31) (2026-12-17)
 
 
