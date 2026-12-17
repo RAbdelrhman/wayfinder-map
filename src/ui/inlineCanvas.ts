@@ -33,6 +33,8 @@ export function mountInlineCanvas(session: InlineCanvasSession, call: InlineTool
     context: () => context,
     send,
     repaintToolbar: () => paint(),
+    // The embedded canvas has no tool that selects a T3 Code thread, tracked or linked.
+    opensThreads: false,
     post: async (url, input) => {
       const data = input as { body?: unknown; url?: unknown };
       if (url === `/api/repos/${session.repo}/canvas-thread` && typeof data.url === 'string') return call('notify_canvas_thread', { session: session.id, url: data.url });

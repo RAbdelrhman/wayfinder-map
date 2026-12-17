@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { T3Api, followUpCommand, parseServerCommand, samePath, threadAppLink, threadCommands, threadDefaults } from './t3Api.js';
+import { T3Api, followUpCommand, followUpTarget, linkedIssueThread, parseServerCommand, samePath, threadAppLink, threadCommands, threadDefaults } from './t3Api.js';
 import type { T3Snapshot, T3Thread } from './t3Api.js';
 
 describe('parseServerCommand', () => {
@@ -333,7 +333,70 @@ describe('follow-up messages into a thread (#322)', () => {
     expect(command).toMatchObject({ type: 'thread.turn.start', threadId: 't1', modelSelection: { model: 'm' }, runtimeMode: 'full-access', interactionMode: 'default', createdAt: '2026-10-24T00:00:00Z', message: { role: 'user', text: 'hi', attachments: [] } });
   });
 
+  it('gives a keyed follow-up the same command and message ids every time, so T3 Code takes it once', async () => {
+    const key = 't1\nhttps://github.com/o/r/issues/42#issuecomment-1';
+    const [first, again, other] = [key, key, `${key}0`].map((idKey) => followUpCommand('t1', 'hi', null, undefined, idKey));
+    expect(again).toEqual({ ...first, createdAt: again?.['createdAt'] });
+    expect(other?.['commandId']).not.toBe(first?.['commandId']);
+    expect(first?.['commandId']).not.toBe((first?.['message'] as { messageId: string }).messageId);
+    expect(first?.['commandId']).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    const api = new T3Api('http://127.0.0.1:3773', { exe: 't3', script: 'server.mjs' });
+    vi.spyOn(api, 'environment').mockResolvedValue({ orchestrationProtocolVersion: 2 });
+    const rpc = vi.spyOn(api, 'rpc').mockResolvedValue({});
+    await api.dispatch(first ?? {});
+    expect(rpc).toHaveBeenLastCalledWith('orchestration.dispatchCommand', expect.objectContaining({
+      commandId: first?.['commandId'],
+      messageId: (first?.['message'] as { messageId: string }).messageId,
+    }));
+    // Without a key, every follow-up is new.
+    expect(followUpCommand('t1', 'hi', null)['commandId']).not.toBe(followUpCommand('t1', 'hi', null)['commandId']);
+  });
+
+  it('sends a follow-up only to a live thread in a fresh snapshot', () => {
+    const live = { id: 't1', projectId: 'p', modelSelection: null, runtimeMode: 'full-access', interactionMode: 'default', createdAt: '2026-12-17T00:00:00Z', deletedAt: null } as T3Thread;
+    expect(followUpTarget({ projects: [], threads: [live] }, 't1')).toBe(live);
+    for (const gone of [[], [{ ...live, deletedAt: '2026-12-17T01:00:00Z' }], [{ ...live, archived: true as const }], [{ ...live, archivedAt: '2026-12-17T01:00:00Z' }]]) {
+      expect(() => followUpTarget({ projects: [], threads: gone }, 't1')).toThrow('T3 Code no longer has this thread');
+    }
+  });
+
   it('links the desktop app to one thread', () => {
     expect(threadAppLink('env 1', 'thread-7')).toBe('t3code://threads/env%201/thread-7');
+  });
+});
+
+describe('the thread an issue is linked to in T3 Code', () => {
+  const link = (scope: string, key: string, extra: Record<string, unknown> = {}) => ({ tracker: 'github', host: 'github.com', scope, key, url: `https://github.com/${scope}/issues/${key}`, source: 'agent', ...extra });
+  const thread = (id: string, issues: unknown, deletedAt: string | null = null): T3Thread =>
+    ({ id, projectId: 'p', modelSelection: null, runtimeMode: 'full-access', interactionMode: 'default', createdAt: '2026-12-17T00:00:00Z', deletedAt, issues }) as T3Thread;
+  const snapshot = (...threads: T3Thread[]): T3Snapshot => ({ projects: [], threads });
+
+  it('finds the one thread with the issue linked, ignoring case in the repository', () => {
+    const shell = snapshot(thread('t1', [link('RAbdelrhman/wayfinder-map', '391'), link('RAbdelrhman/wayfinder-map', '392')]), thread('t2', [link('other/repo', '391')]));
+    expect(linkedIssueThread(shell, 'rabdelrhman/wayfinder-map', 391)).toBe('t1');
+    expect(linkedIssueThread(shell, 'other/repo', 391)).toBe('t2');
+  });
+
+  it('finds nothing without positive evidence, or when several threads link the issue', () => {
+    expect(linkedIssueThread(snapshot(thread('t1', undefined), thread('t2', [])), 'o/r', 1)).toBeNull();
+    expect(linkedIssueThread(snapshot(thread('t1', [link('o/r', '1')]), thread('t2', [link('o/r', '1')])), 'o/r', 1)).toBeNull();
+    // A deleted thread is not a destination, and does not make a live one ambiguous.
+    expect(linkedIssueThread(snapshot(thread('t1', [link('o/r', '1')], '2026-12-17T01:00:00Z'), thread('t2', [link('o/r', '1')])), 'o/r', 1)).toBe('t2');
+    // Nor is an archived one, whether the shell lists it apart or marks it archived among the live ones.
+    expect(linkedIssueThread(snapshot({ ...thread('t1', [link('o/r', '1')]), archivedAt: '2026-12-17T01:00:00Z' } as T3Thread, thread('t2', [link('o/r', '1')])), 'o/r', 1)).toBe('t2');
+    for (const odd of [link('o/r', '12'), link('o/r', '1', { tracker: 'linear' }), link('o/r', '1', { host: 'ghe.example' }), link('o/r2', '1'), 'o/r#1', null]) {
+      expect(linkedIssueThread(snapshot(thread('t1', [odd])), 'o/r', 1)).toBeNull();
+    }
+  });
+
+  it('never picks a thread from the v2 shell’s archived list, which keeps no archivedAt of its own here', async () => {
+    const api = new T3Api('http://127.0.0.1:3773', { exe: 't3', script: 'server.mjs' });
+    vi.spyOn(api, 'environment').mockResolvedValue({ orchestrationProtocolVersion: 2 });
+    const live = thread('live', [link('o/r', '1')]);
+    const archived = thread('old', [link('o/r', '1')]);
+    vi.spyOn(api, 'shell').mockResolvedValueOnce({ projects: [], threads: [live], archivedThreads: [archived] })
+      .mockResolvedValueOnce({ projects: [], threads: [], archivedThreads: [archived] });
+    expect(linkedIssueThread(await api.snapshot(), 'o/r', 1)).toBe('live');
+    expect(linkedIssueThread(await api.snapshot(), 'o/r', 1)).toBeNull();
   });
 });

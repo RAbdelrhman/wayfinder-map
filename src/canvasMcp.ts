@@ -33,7 +33,7 @@ export function createCanvasMcp(service: InlineCanvasService, html: () => Promis
   });
   server.registerTool('notify_canvas_thread', {
     title: 'Send the posted canvas feedback link to T3 Code',
-    description: 'Send only the already-posted feedback link into this prototype ticket\'s tracked T3 thread, when the user clicks Send to T3 Code.',
+    description: 'Send only the already-posted feedback link into this prototype ticket\'s T3 thread (its tracked hand-off, or the one thread with its issue linked), when the user clicks Send to T3 Code.',
     inputSchema: z.object({ session: z.string().min(1).max(3500), url: z.string().url() }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     _meta: { ui: { visibility: ['app'] } },

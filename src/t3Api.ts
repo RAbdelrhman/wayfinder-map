@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 
@@ -84,6 +84,12 @@ export interface T3Thread {
   interactionMode: string;
   createdAt: string;
   deletedAt: string | null;
+  /** Issues linked to the thread in T3 Code (protocol 2). Older servers and threads leave it out. */
+  issues?: unknown;
+  /** When T3 Code archived the thread (protocol 2). An archived thread stays for its settings, never as a destination. */
+  archivedAt?: string | null;
+  /** Set by `snapshot()` on threads from the shell's archived list, whether or not they carry an archivedAt. */
+  archived?: true;
 }
 
 export interface T3Snapshot {
@@ -162,7 +168,10 @@ export class T3Api {
       }
       return {
         projects: shell.projects.map((project) => ({ ...project, deletedAt: project.deletedAt ?? null })),
-        threads: [...shell.threads, ...(shell.archivedThreads ?? [])].map((thread) => ({ ...thread, deletedAt: thread.deletedAt ?? null })),
+        threads: [
+          ...shell.threads.map((thread) => ({ ...thread, deletedAt: thread.deletedAt ?? null })),
+          ...(shell.archivedThreads ?? []).map((thread) => ({ ...thread, deletedAt: thread.deletedAt ?? null, archived: true as const })),
+        ],
       };
     }
     return this.request('/api/orchestration/snapshot') as Promise<T3Snapshot>;
@@ -440,18 +449,66 @@ export function threadDefaults(
 /**
  * A message into an existing thread, as the composer sends a follow-up. It waits behind any turn
  * the agent is running instead of interrupting it. V1 needs the thread's model and modes; V2 takes
- * them from the thread.
+ * them from the thread. With `idKey`, the command and message ids come from it, so the same key
+ * dispatched again is the same command: T3 Code keeps a receipt per command id and takes it once.
  */
-export function followUpCommand(threadId: string, text: string, thread: Pick<T3Thread, 'modelSelection' | 'runtimeMode' | 'interactionMode'> | null, now = new Date().toISOString()): Record<string, unknown> {
+export function followUpCommand(threadId: string, text: string, thread: Pick<T3Thread, 'modelSelection' | 'runtimeMode' | 'interactionMode'> | null, now = new Date().toISOString(), idKey?: string): Record<string, unknown> {
   return {
     type: 'thread.turn.start',
-    commandId: randomUUID(),
+    commandId: idKey === undefined ? randomUUID() : keyedUuid(`command\n${idKey}`),
     threadId,
-    message: { messageId: randomUUID(), role: 'user', text, attachments: [] },
+    message: { messageId: idKey === undefined ? randomUUID() : keyedUuid(`message\n${idKey}`), role: 'user', text, attachments: [] },
     dispatchMode: { type: 'queue_after_active' },
     ...(thread === null ? {} : { modelSelection: thread.modelSelection, runtimeMode: thread.runtimeMode, interactionMode: thread.interactionMode }),
     createdAt: now,
   };
+}
+
+/** A UUID-shaped id that is always the same for `key`, in the version 5 layout. */
+function keyedUuid(key: string): string {
+  const hex = createHash('sha256').update(`wayfinder\n${key}`).digest('hex');
+  const variant = ((parseInt(hex.charAt(16), 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** Whether a thread can take a message: neither deleted nor archived. */
+function isLiveThread(thread: T3Thread): boolean {
+  return thread.deletedAt === null && thread.archived !== true && (thread.archivedAt ?? null) === null;
+}
+
+/** The thread a follow-up goes to, from a fresh snapshot. A missing, deleted or archived thread throws. */
+export function followUpTarget(snapshot: T3Snapshot, threadId: string): T3Thread {
+  const thread = snapshot.threads.find((candidate) => candidate.id === threadId);
+  if (thread === undefined || !isLiveThread(thread)) throw new Error('T3 Code no longer has this thread');
+  return thread;
+}
+
+/** Whether one entry of a thread's `issues` is GitHub issue `repo#ticketNumber`. Anything malformed is not a link. */
+function linksIssue(issue: unknown, repo: string, ticketNumber: number): boolean {
+  if (typeof issue !== 'object' || issue === null) return false;
+  const { tracker, host, scope, key } = issue as Record<string, unknown>;
+  return (
+    tracker === 'github' &&
+    typeof host === 'string' && host.toLowerCase() === 'github.com' &&
+    typeof scope === 'string' && scope.toLowerCase() === repo.toLowerCase() &&
+    (typeof key === 'string' || typeof key === 'number') && String(key) === String(ticketNumber)
+  );
+}
+
+/**
+ * The thread that has GitHub issue `repo#ticketNumber` linked in T3 Code, for a ticket Wayfinder
+ * did not hand off. Only the link itself counts, never a title or branch: no thread, or several,
+ * is null.
+ */
+export function linkedIssueThread(snapshot: T3Snapshot, repo: string, ticketNumber: number): string | null {
+  const ids = new Set<string>();
+  for (const thread of snapshot.threads) {
+    // A deleted or archived thread is never a destination, and never makes a live match ambiguous.
+    if (!isLiveThread(thread) || typeof thread.id !== 'string' || !Array.isArray(thread.issues)) continue;
+    if (thread.issues.some((issue) => linksIssue(issue, repo, ticketNumber))) ids.add(thread.id);
+  }
+  const [only] = ids;
+  return ids.size === 1 && only !== undefined ? only : null;
 }
 
 /** The desktop app's link to one thread; it selects that thread in the open window. */
