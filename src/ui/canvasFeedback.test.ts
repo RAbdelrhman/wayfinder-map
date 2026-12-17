@@ -403,7 +403,8 @@ describe('verifier findings on #213', () => {
     expect(document.activeElement?.getAttribute('data-fb-target')).toBe('#continue');
     view.send.mockClear();
     view.click('[data-fb-target="#continue"]');
-    expect(view.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'hitTest', x: 200, y: 80 }));
+    // By its selector: the centre of a named box is often some other element.
+    expect(view.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'hitTest', x: 200, y: 80, selector: '#continue' }));
   });
 
   it('picks the point a pointer clicks, not the centre of the named box around it', async () => {
@@ -415,6 +416,7 @@ describe('verifier findings on #213', () => {
     // A mouse click carries a click count; Enter and Space on a focused target do not.
     view.$('[data-fb-target="#session"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX: 30, clientY: 50 }));
     expect(view.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'hitTest', x: 30, y: 50 }));
+    expect(view.send.mock.calls.at(-1)![0]).not.toHaveProperty('selector');
     const { readFile } = await import('node:fs/promises');
     const css = await readFile(`${process.cwd()}/src/ui/styles.css`, 'utf8');
     // The targets are for the keyboard; the pointer passes through them to the capture layer.
@@ -462,7 +464,7 @@ describe('verifier findings on #213', () => {
     expect(document.activeElement?.getAttribute('data-fb-target')).toBe('main > button:nth-of-type(2)');
     view.send.mockClear();
     view.click(second);
-    expect(view.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'hitTest', x: 150, y: 35 }));
+    expect(view.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'hitTest', x: 150, y: 35, selector: 'main > button:nth-of-type(2)' }));
   });
 
   it('keeps a pin where it was moved last, whatever order its answers arrive in', async () => {
@@ -514,6 +516,185 @@ describe('verifier findings on #213', () => {
     const select = view.$<HTMLSelectElement>('[data-fb-option]')!;
     expect([...select.options].map((option) => option.value)).toEqual(['A', 'B']);
     expect(select.value).toBe('B');
+  });
+});
+
+describe('the element picker saves what the hover outlined', () => {
+  const hitTests = (view: ReturnType<typeof mount>): Record<string, unknown>[] =>
+    view.send.mock.calls.map(([message]) => message).filter((message) => message['type'] === 'hitTest');
+  const move = (view: ReturnType<typeof mount>, x: number, y: number): void => {
+    view.$('[data-fb-capture]')!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y }));
+  };
+  const clickAt = (view: ReturnType<typeof mount>, x: number, y: number): void => {
+    view.$('[data-fb-capture]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX: x, clientY: y }));
+  };
+  const outline = { name: 'Save', selector: '#save', rect: { left: 90, top: 70, width: 60, height: 30 } };
+  /** The element tool, with the hover asked at (100, 80) and answered with the Save button. */
+  function hovered(tool: 'element' | 'color' = 'element') {
+    const view = mount({});
+    view.click(`[data-fb-tool="${tool}"]`);
+    move(view, 100, 80);
+    answer(view, outline);
+    expect(view.$('.cf-hover')!.textContent).toBe('Save');
+    view.send.mockClear();
+    return view;
+  }
+
+  it('sends the hover’s point and selector for a click a fraction of a pixel away, and saves that element', () => {
+    const view = hovered();
+    clickAt(view, 100.5, 80);
+    expect(hitTests(view)).toEqual([expect.objectContaining({ x: 100, y: 80, selector: '#save' })]);
+    answer(view, { name: 'Save', selector: '#save' });
+    expect(view.$('.cf-pop b')!.textContent).toBe('Element 1 · Save');
+  });
+
+  it('keeps asking for the palette when the colour picker clicks what it outlined', () => {
+    const view = hovered('color');
+    clickAt(view, 100, 80.5);
+    expect(hitTests(view)).toEqual([expect.objectContaining({ x: 100, y: 80, selector: '#save', palette: true })]);
+  });
+
+  it('sends the plain point for a click far from the last hover', () => {
+    const view = hovered();
+    clickAt(view, 140, 80);
+    expect(hitTests(view)).toHaveLength(1);
+    expect(hitTests(view)[0]).toMatchObject({ x: 140, y: 80 });
+    expect(hitTests(view)[0]).not.toHaveProperty('selector');
+  });
+
+  it('asks about the pointer’s point, without a selector, while the hover there is still being asked', () => {
+    // Chrome truncates a click to whole pixels; the move before it keeps the fraction the outline is asked for.
+    const view = mount({});
+    view.click('[data-fb-tool="element"]');
+    move(view, 100.6, 80.4);
+    clickAt(view, 100, 80);
+    expect(hitTests(view).at(-1)).toMatchObject({ x: 100.6, y: 80.4 });
+    expect(hitTests(view).at(-1)).not.toHaveProperty('selector');
+    // An outline answered for one point, while the next point is still being asked, is not under the pointer.
+    const again = hovered();
+    move(again, 100.4, 80);
+    clickAt(again, 100, 80);
+    expect(hitTests(again).at(-1)).toMatchObject({ x: 100.4, y: 80 });
+    expect(hitTests(again).at(-1)).not.toHaveProperty('selector');
+    // Nor is one waiting behind a question for an earlier point.
+    const queued = hovered();
+    move(queued, 100.4, 80);
+    move(queued, 100.8, 80);
+    clickAt(queued, 100, 80);
+    expect(hitTests(queued).at(-1)).toMatchObject({ x: 100.8, y: 80 });
+    expect(hitTests(queued).at(-1)).not.toHaveProperty('selector');
+  });
+
+  it('sends the outline’s selector once the hover for the pointer’s point is answered', () => {
+    const view = mount({});
+    view.click('[data-fb-tool="element"]');
+    move(view, 100.6, 80.4);
+    answer(view, outline);
+    view.send.mockClear();
+    clickAt(view, 100, 80);
+    expect(hitTests(view)).toEqual([expect.objectContaining({ x: 100.6, y: 80.4, selector: '#save' })]);
+  });
+
+  it('keeps the capture layer mounted and focused when the outline changes mid-click, so the click still picks', () => {
+    const view = hovered();
+    const capture = view.$('[data-fb-capture]')!;
+    capture.focus();
+    // Pointer down on Save, then the pointer moves onto Cancel and its outline arrives before the release.
+    move(view, 100, 120);
+    answer(view, { name: 'Cancel', selector: '#cancel', rect: { left: 90, top: 110, width: 60, height: 30 } });
+    expect(view.$('.cf-hover')!.textContent).toBe('Cancel');
+    expect(view.$('[data-fb-capture]')).toBe(capture);
+    expect(capture.isConnected).toBe(true);
+    expect(document.activeElement).toBe(capture);
+    expect(view.$('.cf-layer')!.firstElementChild).toBe(capture);
+    view.send.mockClear();
+    clickAt(view, 100, 120);
+    expect(hitTests(view)).toEqual([expect.objectContaining({ x: 100, y: 120, selector: '#cancel' })]);
+    answer(view, { name: 'Cancel', selector: '#cancel' });
+    expect(view.$('.cf-pop b')!.textContent).toBe('Element 1 · Cancel');
+  });
+
+  it('drops the capture layer with the tool and mounts a fresh one with the next', () => {
+    const view = hovered();
+    const capture = view.$('[data-fb-capture]')!;
+    view.click('[data-fb-tool="element"]');
+    expect(view.$('[data-fb-capture]')).toBeNull();
+    expect(view.$('.cf-hover')).toBeNull();
+    view.click('[data-fb-tool="element"]');
+    expect(view.$('[data-fb-capture]')).not.toBe(capture);
+    expect(view.$('.cf-layer')!.querySelectorAll('[data-fb-capture]')).toHaveLength(1);
+  });
+
+  it('keeps the outline when the pointer passes over a replaced node without leaving the layer', () => {
+    // Chrome fires only pointerover on a node replaced under a still pointer; that is not leaving.
+    const view = hovered();
+    view.$('[data-fb-capture]')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: view.$('.cf-layer') }));
+    expect(view.$('.cf-hover')!.textContent).toBe('Save');
+  });
+
+  it('sends the plain point after the page or option changed', () => {
+    const view = hovered();
+    view.context.option = 'A';
+    clickAt(view, 100.5, 80);
+    expect(hitTests(view).at(-1)).not.toHaveProperty('selector');
+    const changed = hovered();
+    changed.context.option = 'A';
+    changed.feedback.stateChanged();
+    clickAt(changed, 100.5, 80);
+    expect(hitTests(changed).at(-1)).not.toHaveProperty('selector');
+  });
+
+  it('never sends a selector for a pin', () => {
+    const view = mount({});
+    view.click('[data-fb-tool="pin"]');
+    move(view, 100, 80);
+    clickAt(view, 100.5, 80);
+    expect(hitTests(view)).toHaveLength(1);
+    expect(hitTests(view)[0]).toMatchObject({ x: 100.5, y: 80 });
+    expect(hitTests(view)[0]).not.toHaveProperty('selector');
+  });
+
+  it('clears the outline when the pointer leaves, and outlines nothing from an answer that arrives after', () => {
+    const view = hovered();
+    view.$('[data-fb-capture]')!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: null }));
+    expect(view.$('.cf-hover')).toBeNull();
+    move(view, 100, 80);
+    view.$('[data-fb-capture]')!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: null }));
+    answer(view, outline);
+    expect(view.$('.cf-hover')).toBeNull();
+    clickAt(view, 100, 80);
+    expect(hitTests(view).at(-1)).not.toHaveProperty('selector');
+    // Nothing left to re-ask when the canvas moves.
+    view.send.mockClear();
+    view.feedback.onLayout([], { left: 0, top: 0, width: 800, height: 600 });
+    expect(hitTests(view)).toHaveLength(0);
+  });
+
+  it('asks the hover again at the still pointer when the canvas moves, one question at a time', () => {
+    const view = mount({});
+    view.click('[data-fb-tool="element"]');
+    move(view, 100, 80);
+    expect(hitTests(view)).toHaveLength(1);
+    const layout = (): void => view.feedback.onLayout([], { left: 0, top: 0, width: 800, height: 600 });
+    layout();
+    layout();
+    expect(hitTests(view)).toHaveLength(1);
+    answer(view, outline);
+    expect(hitTests(view)).toHaveLength(2);
+    expect(hitTests(view)[1]).toMatchObject({ x: 100, y: 80 });
+    // The outline from before the move is not what a click there saves.
+    const reasked = hitTests(view)[1]!['requestId'] as number;
+    clickAt(view, 100, 80);
+    expect(hitTests(view).at(-1)).not.toHaveProperty('selector');
+    view.feedback.onHit({ requestId: reasked, x: 0.5, y: 0.5, color: null, ...outline, name: 'Cancel', selector: '#cancel' });
+    expect(view.$('.cf-hover')!.textContent).toBe('Cancel');
+    view.send.mockClear();
+    layout();
+    expect(hitTests(view)).toEqual([expect.objectContaining({ x: 100, y: 80 })]);
+    answer(view, { ...outline, name: 'Cancel', selector: '#cancel' });
+    expect(view.$('.cf-hover')!.textContent).toBe('Cancel');
+    clickAt(view, 100, 80);
+    expect(hitTests(view).at(-1)).toMatchObject({ x: 100, y: 80, selector: '#cancel' });
   });
 });
 

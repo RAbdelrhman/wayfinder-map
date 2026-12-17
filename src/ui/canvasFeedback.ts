@@ -13,7 +13,7 @@ import type { Hsv } from './canvasColor.js';
 import type { CanvasSize } from './canvasPreference.js';
 import { icon, CHECK, CLOSE, COPY, EXTERNAL, INFO, PLAY, PLUS, REFRESH } from './icons.js';
 import { escapeHtml, renderMarkdown } from './markdown.js';
-import { setTrustedHtml } from './trustedHtml.js';
+import { insertTrustedHtml, setTrustedHtml } from './trustedHtml.js';
 
 export const FEEDBACK_ICONS = {
   pin: '<path d="M12 21s-6.5-6.1-6.5-11a6.5 6.5 0 0 1 13 0c0 4.9-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
@@ -112,6 +112,8 @@ export type CanvasHit =
       palette?: [string, string][];
     };
 
+/** How far, in CSS px, a click may land from the last pointer move and still be the pick at that move's point, which the outline shows. */
+const HOVER_SLOP = 1.5;
 const NO_BRIDGE = 'This canvas did not answer, so Wayfinder cannot tell where you are pointing.';
 const HEX = /^#[0-9a-f]{6}$/;
 const plural = (n: number, one: string): string => `${String(n)} ${one}${n === 1 ? '' : 's'}`;
@@ -149,13 +151,15 @@ export class CanvasFeedback {
   private readonly sessions = new Map<string, Session>();
   private nextId = 1;
   private nextRequest = 1;
-  private readonly requests = new Map<number, { purpose: 'hover' | 'near' | FeedbackTool; where: string; mark?: number }>();
+  private readonly requests = new Map<number, { purpose: 'hover' | 'near' | FeedbackTool; where: string; x: number; y: number; mark?: number }>();
   /** Keyed by the element's selector, which the canvas sends: it survives filtering and scrolling. */
   private targets: { key: string; name: string; rect: Rect }[] = [];
   /** Each moved pin's latest movement question; older answers are dropped. */
   private readonly latestNear = new Map<number, number>();
   private hoverPending = false;
   private hoverAgain: { x: number; y: number } | null = null;
+  /** The pointer over the capture layer, so the hover can be asked again when the canvas moves under it. */
+  private pointer: { x: number; y: number } | null = null;
   private tool: FeedbackTool | null = null;
   private editing: number | null = null;
   private panelOpen = true;
@@ -167,7 +171,8 @@ export class CanvasFeedback {
   private markdownView = false;
   private notice: string | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  private hover: { rect: Rect; name: string } | null = null;
+  /** The outline, with the point and page it was asked for, so a click can save exactly what it shows. */
+  private hover: { rect: Rect; name: string; selector: string | null; x: number; y: number; where: string } | null = null;
   private layout = new Map<number, Rect | null>();
   private viewport: Rect | null = null;
   private palette: [string, string][] = [];
@@ -463,7 +468,13 @@ export class CanvasFeedback {
     // A board scroll still reports layout with no marks. Keep the unchanged hint
     // mounted instead of rebuilding its DOM on every frame.
     if (html !== this.marksHtml) {
-      setTrustedHtml(this.marksLayer, html);
+      // The capture layer stays mounted: Chrome fires no click when the element pressed is replaced before the
+      // release, so an outline that changes mid-click would otherwise lose the pick.
+      const kept = capture && this.marksLayer.firstElementChild?.matches('[data-fb-capture]') ? this.marksLayer.firstElementChild : null;
+      if (kept) {
+        while (kept.nextSibling) kept.nextSibling.remove();
+        insertTrustedHtml(kept, 'afterend', html.slice(capture.length));
+      } else setTrustedHtml(this.marksLayer, html);
       this.marksHtml = html;
       if (focused) [...this.marksLayer.querySelectorAll<HTMLElement>(`[${focused.name}]`)].find((el) => el.getAttribute(focused.name) === focused.value)?.focus({ preventScroll: true });
     }
@@ -668,8 +679,9 @@ export class CanvasFeedback {
   onLayout(marks: readonly { id: number; rect: Rect | null }[], viewport: Rect): void {
     this.layout = new Map(marks.map((mark) => [mark.id, mark.rect]));
     this.viewport = viewport;
-    // The canvas moved: what can be selected moved with it.
+    // The canvas moved: what can be selected moved with it, and a still pointer is over something else.
     this.askTargets();
+    if (this.pointer && (this.tool === 'element' || this.tool === 'color')) this.hoverAt(this.pointer.x, this.pointer.y);
     this.paintMarks();
   }
   onTargets(items: readonly { name: string; selector: string; rect: Rect }[]): void {
@@ -692,11 +704,12 @@ export class CanvasFeedback {
     const context = this.host.context();
     if (!asked || !context) return;
     const purpose = asked.purpose;
-    if (purpose === 'hover') this.hoverPending = false;
-    // A late answer about another canvas, page or option describes nothing on screen.
-    if (asked.where !== this.where(context)) return;
     if (purpose === 'hover') {
-      this.hover = !hit.miss && hit.rect && hit.name ? { rect: hit.rect, name: hit.name } : null;
+      this.hoverPending = false;
+      // Outline nothing from an answer about another canvas, page or option, or one that came after the pointer left.
+      const fresh = asked.where === this.where(context) && this.pointer !== null;
+      this.hover =
+        fresh && !hit.miss && hit.rect && hit.name ? { rect: hit.rect, name: hit.name, selector: hit.selector, x: asked.x, y: asked.y, where: asked.where } : null;
       this.paintMarks();
       if (this.hoverAgain) {
         const { x, y } = this.hoverAgain;
@@ -705,6 +718,8 @@ export class CanvasFeedback {
       }
       return;
     }
+    // A late answer about another canvas, page or option describes nothing on screen.
+    if (asked.where !== this.where(context)) return;
     if (hit.miss) return;
     if (hit.palette) this.palette = hit.palette;
     if (purpose === 'near') {
@@ -741,13 +756,37 @@ export class CanvasFeedback {
   private where(context: FeedbackContext): string {
     return JSON.stringify([context.url, this.currentPage(context).id, this.currentOption(context)]);
   }
-  private request(purpose: 'hover' | 'near' | FeedbackTool, x: number, y: number, mark?: number): void {
+  /** With `selector`, the canvas answers for that element, so it is what gets picked whatever lies at the point. */
+  private request(purpose: 'hover' | 'near' | FeedbackTool, x: number, y: number, { mark, selector }: { mark?: number; selector?: string } = {}): void {
     const requestId = this.nextRequest++;
     const context = this.host.context();
     if (!context) return;
-    this.requests.set(requestId, { purpose, where: this.where(context), ...(mark === undefined ? {} : { mark }) });
+    this.requests.set(requestId, { purpose, where: this.where(context), x, y, ...(mark === undefined ? {} : { mark }) });
     if (purpose === 'near' && mark !== undefined) this.latestNear.set(mark, requestId);
-    this.host.send({ type: 'hitTest', requestId, x, y, ...(purpose === 'color' ? { palette: true } : {}) });
+    this.host.send({ type: 'hitTest', requestId, x, y, ...(selector ? { selector } : {}), ...(purpose === 'color' ? { palette: true } : {}) });
+  }
+  /**
+   * A pointer pick asks about the point the outline is, or is about to be, asked for: the last pointer position.
+   * Chrome truncates a click's coordinates to whole pixels while pointer moves keep fractions, so the click's own
+   * point can be another element near an edge. The outline's element is sent too once its answer is in and is
+   * for that position, page and option; until then the bridge answers the same point the hover asks. A pin drops
+   * at the click.
+   */
+  private pick(tool: FeedbackTool, x: number, y: number): void {
+    const context = this.host.context();
+    const at = this.pointer;
+    if (tool === 'pin' || !context || !at || Math.hypot(at.x - x, at.y - y) > HOVER_SLOP) return this.request(tool, x, y);
+    const hover = this.hover;
+    const settled = hover && !this.hoverPending && !this.hoverAgain && hover.x === at.x && hover.y === at.y && hover.where === this.where(context);
+    this.request(tool, at.x, at.y, settled && hover.selector ? { selector: hover.selector } : {});
+  }
+  /** The pointer left the capture layer: its outline and any answer still coming describe nothing it points at. */
+  private leave(): void {
+    this.pointer = null;
+    this.hoverAgain = null;
+    if (!this.hover) return;
+    this.hover = null;
+    this.paintMarks();
   }
   private hoverAt(x: number, y: number): void {
     if (this.hoverPending) {
@@ -820,6 +859,9 @@ export class CanvasFeedback {
     }
     this.tool = this.tool === id ? null : id;
     this.hover = null;
+    // The pointer is on the tool button, not the canvas, until it moves there.
+    this.pointer = null;
+    this.hoverAgain = null;
     this.editing = null;
     this.targets = [];
     this.askTargets();
@@ -1035,7 +1077,7 @@ export class CanvasFeedback {
     this.nearTimer = setTimeout(() => {
       const rect = this.layout.get(mark.id);
       if (!rect) return;
-      this.request('near', rect.left, rect.top, mark.id);
+      this.request('near', rect.left, rect.top, { mark: mark.id });
     }, 200);
   }
   private nearTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1139,7 +1181,7 @@ export class CanvasFeedback {
       const capture = target?.closest('[data-fb-capture]');
       if (capture && this.tool) {
         const box = this.canvas.getBoundingClientRect();
-        this.request(this.tool, (event as MouseEvent).clientX - box.left, (event as MouseEvent).clientY - box.top);
+        this.pick(this.tool, (event as MouseEvent).clientX - box.left, (event as MouseEvent).clientY - box.top);
         return;
       }
       const button = target?.closest<HTMLElement>('button');
@@ -1147,16 +1189,16 @@ export class CanvasFeedback {
       const d = button.dataset;
       if (d['openHandoff'] !== undefined && this.barSlot.contains(button)) return void this.openThread(d['openHandoff']);
       if (d['fbTarget'] !== undefined && (this.tool === 'element' || this.tool === 'color')) {
-        // A pointer picks what is under it. Only Enter or Space on a focused target picks the target's centre:
+        // A pointer picks what is under it. Enter or Space on a focused target picks that target by its selector:
         // a target can be a whole section, and its centre is usually some other element.
         const pointer = event as MouseEvent;
         if (pointer.detail > 0) {
           const box = this.canvas.getBoundingClientRect();
-          this.request(this.tool, pointer.clientX - box.left, pointer.clientY - box.top);
+          this.pick(this.tool, pointer.clientX - box.left, pointer.clientY - box.top);
           return;
         }
         const picked = this.targets.find((candidate) => candidate.key === d['fbTarget']);
-        if (picked) this.request(this.tool, picked.rect.left + picked.rect.width / 2, picked.rect.top + picked.rect.height / 2);
+        if (picked) this.request(this.tool, picked.rect.left + picked.rect.width / 2, picked.rect.top + picked.rect.height / 2, { selector: picked.key });
         return;
       }
       if (d['fbTool']) return this.useTool(d['fbTool'] as ToolId);
@@ -1260,7 +1302,13 @@ export class CanvasFeedback {
     root.addEventListener('pointermove', (event) => {
       if (!(this.tool === 'element' || this.tool === 'color') || !(event.target instanceof Element) || !event.target.closest('[data-fb-capture], [data-fb-target]')) return;
       const box = this.canvas.getBoundingClientRect();
-      this.hoverAt(event.clientX - box.left, event.clientY - box.top);
+      this.pointer = { x: event.clientX - box.left, y: event.clientY - box.top };
+      this.hoverAt(this.pointer.x, this.pointer.y);
+    });
+    root.addEventListener('pointerout', (event) => {
+      const over = (el: EventTarget | null): boolean => el instanceof Element && el.closest('[data-fb-capture], [data-fb-target]') !== null;
+      // Onto another capture layer or target is not leaving.
+      if (over(event.target) && !over(event.relatedTarget)) this.leave();
     });
     root.addEventListener(
       'wheel',

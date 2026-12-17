@@ -74,16 +74,77 @@ describe('wrapper hit tests and marks (#213)', () => {
       return page.sent('hit').find((message) => message['requestId'] === requestId)!;
     };
     expect(hit(document.querySelector('#label')!, 1)).toMatchObject({ name: 'Map', selector: '#map' });
+    // A piece of an inline icon is the icon, and the icon in a button is the button.
     expect(hit(document.querySelector('#glyph')!, 2)).toMatchObject({ name: 'Map', selector: '#map' });
     expect(hit(document.querySelector('#cog')!, 3)).toMatchObject({ name: 'Open settings', selector: 'body > main > a' });
     expect(hit(document.querySelector('#icon')!, 4)).toMatchObject({ name: 'div in Session card', selector: '#icon' });
     // A row built as one button: its parts stay pickable.
     expect(hit(document.querySelector('#chip')!, 5)).toMatchObject({ name: 'Running', selector: '#chip' });
-    expect(hit(document.querySelector('#title')!, 6)).toMatchObject({ selector: '#title' });
+    expect(hit(document.querySelector('#title')!, 6)).toMatchObject({ name: '#230 Prototype', selector: '#title' });
     expect(hit(document.querySelector('#name')!, 7)).toMatchObject({ name: 'Name', selector: '#name' });
     expect(hit(document.querySelector('#email')!, 9)).toMatchObject({ name: 'Email', selector: '#email' });
     // Laid out as a block, a span is a part of the row too.
     expect(hit(document.querySelector('#kind')!, 8)).toMatchObject({ name: 'T3 Code needs you', selector: '#kind' });
+  });
+
+  it('picks the exact part clicked, and lets an ancestor only name it', () => {
+    const page = boot(`<main><ol aria-label="Session history">
+        <li id="msg" class="msg"><span>Ramon</span><span>asked for the archive view to keep its filters after a reload</span></li></ol>
+      <ul><li id="ann">Ann <div id="avatar" class="avatar" style="display: block"></div></li></ul>
+      <div class="card"><h3>Send this reply?</h3><div id="scrim" class="m-scrim wide"></div></div></main>
+      <div id="plain"><div id="bare"></div></div>
+      <section><h2>Usage</h2><svg id="tiny"><g><path id="tiny-path"></path></g></svg></section>
+      <svg id="chart" role="img" aria-label="Weekly sessions"><rect id="bar"></rect></svg>
+      <svg id="titled"><title>Revenue</title><circle id="dot"></circle></svg>
+      <svg id="map"><g id="region"><path id="coast"></path></g></svg>`);
+    const big = { left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400, x: 0, y: 0, toJSON: () => ({}) };
+    for (const id of ['#chart', '#titled', '#map']) document.querySelector(id)!.getBoundingClientRect = () => big;
+    const hit = (el: Element, requestId: number): Record<string, unknown> => {
+      document.elementFromPoint = () => el;
+      page.from({ type: 'hitTest', requestId, x: 10, y: 20 });
+      return page.sent('hit').find((message) => message['requestId'] === requestId)!;
+    };
+    // One message in a labelled list is that message, not the whole list.
+    expect(hit(document.querySelector('#msg')!, 1)).toMatchObject({ name: 'li.msg in Session history', selector: '#msg' });
+    // A block part of a short-text item is the part; the item names it.
+    expect(hit(document.querySelector('#avatar')!, 2)).toMatchObject({ name: 'div.avatar in Ann', selector: '#avatar' });
+    expect(hit(document.querySelector('#scrim')!, 3)).toMatchObject({ name: 'div.m-scrim in Send this reply? card', selector: '#scrim' });
+    expect(hit(document.querySelector('#bare')!, 4)).toMatchObject({ name: 'div', selector: '#bare' });
+    // An icon is one part: a path in it picks the svg. Without layout it reports 0 by 0, which is icon-sized.
+    expect(hit(document.querySelector('#tiny-path')!, 5)).toMatchObject({ name: 'svg in Usage section', selector: '#tiny' });
+    // A labelled picture is picked whole, however large; a large unlabelled drawing keeps the shape clicked.
+    expect(hit(document.querySelector('#bar')!, 6)).toMatchObject({ name: 'Weekly sessions', selector: '#chart' });
+    expect(hit(document.querySelector('#dot')!, 7)).toMatchObject({ name: 'Revenue', selector: '#titled' });
+    expect(hit(document.querySelector('#coast')!, 8)).toMatchObject({ name: 'path', selector: '#coast' });
+  });
+
+  it('answers for the element a selector names, and falls back to the point when it names nothing', () => {
+    const page = boot('<main><p id="a">Alpha</p><p id="b">Beta</p></main>');
+    document.elementFromPoint = () => document.querySelector('#b');
+    page.from({ type: 'hitTest', requestId: 1, x: 10, y: 20, selector: '#a' });
+    expect(page.sent('hit').at(-1)).toMatchObject({ requestId: 1, name: 'Alpha', selector: '#a' });
+    page.from({ type: 'hitTest', requestId: 2, x: 10, y: 20, selector: '#gone' });
+    expect(page.sent('hit').at(-1)).toMatchObject({ requestId: 2, name: 'Beta', selector: '#b' });
+    page.from({ type: 'hitTest', requestId: 3, x: 10, y: 20, selector: '###' });
+    expect(page.sent('hit').at(-1)).toMatchObject({ requestId: 3, selector: '#b' });
+    page.from({ type: 'hitTest', requestId: 4, x: 10, y: 20, selector: 'body' });
+    expect(page.sent('hit').at(-1)).toMatchObject({ requestId: 4, selector: '#b' });
+  });
+
+  it('writes a selector that finds each element again, SVG camelCase included', () => {
+    const page = boot(`<main><p>One</p><p>Two</p><svg><defs><linearGradient><stop></stop></linearGradient><clipPath><rect></rect></clipPath></defs>
+      <foreignObject><div>Inside</div></foreignObject><foreignObject><span>Also</span></foreignObject></svg><p id="dup">x</p><p id="dup">y</p></main>`);
+    expect(document.querySelector('foreignObject')?.localName).toBe('foreignObject');
+    const all = [...document.body.querySelectorAll('*')];
+    all.forEach((el, i) => el.setAttribute('data-i', String(i)));
+    for (const [i, el] of all.entries()) {
+      page.from({ type: 'hitTest', requestId: 100 + i, x: 0, y: 0, selector: `[data-i="${String(i)}"]` });
+      const selector = page.sent('hit').find((message) => message['requestId'] === 100 + i)!['selector'] as string;
+      expect(document.querySelector(selector), selector).toBe(el);
+    }
+    expect(page.sent('hit').find((message) => message['requestId'] === 100 + all.findIndex((el) => el.localName === 'foreignObject'))!['selector']).toBe(
+      'body > main > svg > foreignObject:nth-of-type(1)',
+    );
   });
 
   it('keeps a pin on its element, and scrolls the inner pane under the pointer', async () => {
@@ -118,6 +179,9 @@ describe('wrapper hit tests and marks (#213)', () => {
     document.elementFromPoint = () => frame;
     page.from({ type: 'hitTest', requestId: 1, x: 100, y: 140, palette: false });
     expect(child.postMessage).toHaveBeenCalledWith({ wf: 1, type: 'hitTest', requestId: 1, x: 100, y: 100, palette: false }, '*');
+    // The element the viewer named travels with the moved point.
+    page.from({ type: 'hitTest', requestId: 3, x: 100, y: 140, selector: '#row > span' });
+    expect(child.postMessage).toHaveBeenLastCalledWith({ wf: 1, type: 'hitTest', requestId: 3, x: 100, y: 100, palette: false, selector: '#row > span' }, '*');
     document.elementFromPoint = () => document.querySelector('#side-note');
     page.from({ type: 'hitTest', requestId: 2, x: 700, y: 140, palette: false });
     expect(page.sent('hit').at(-1)).toEqual({ wf: 1, type: 'hit', requestId: 2, miss: true });
@@ -133,6 +197,12 @@ describe('wrapper hit tests and marks (#213)', () => {
     expect(names).not.toContain('tiny');
     const items = page.sent('targets').at(-1)!['items'] as { name: string; selector: string }[];
     expect(items.find((item) => item.name === 'Close')?.selector).toBe('body > main > button');
+    // Each target is named as itself and its selector picks exactly it, wherever the point would land.
+    document.elementFromPoint = () => document.querySelector('main');
+    items.forEach((item, i) => {
+      page.from({ type: 'hitTest', requestId: i + 1, x: 20, y: 30, selector: item.selector });
+      expect(page.sent('hit').at(-1)).toMatchObject({ name: item.name, selector: item.selector });
+    });
   });
 
   it('reports where tracked marks are, and ignores requests from anything but its parent', async () => {
