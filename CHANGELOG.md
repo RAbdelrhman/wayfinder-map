@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.30](https://github.com/RAbdelrhman/wayfinder-map/compare/v0.2.29...v0.2.30) (2026-12-17)
+
+
+### Features
+
+* open standalone canvases from a Prototypes section in the sidebar ([#405](https://github.com/RAbdelrhman/wayfinder-map/issues/405)) ([d37f541](https://github.com/RAbdelrhman/wayfinder-map/commit/d37f541c8038dbbea6eb813c96f64c233182dbab))
+
+
+### Bug Fixes
+
+* keep saved marks aligned when a canvas wrapper changes scale ([#406](https://github.com/RAbdelrhman/wayfinder-map/issues/406)) ([fbb4082](https://github.com/RAbdelrhman/wayfinder-map/commit/fbb40822c37fb1956d4681a86bb37aba40f8fe2d))
+* match selection to the displayed size of fitted canvas frames ([#402](https://github.com/RAbdelrhman/wayfinder-map/issues/402)) ([0c72735](https://github.com/RAbdelrhman/wayfinder-map/commit/0c72735ed3975b579a803d3d57f6c044700d7a97))
+
 ## [0.2.29](https://github.com/RAbdelrhman/wayfinder-map/compare/v0.2.28...v0.2.29) (2026-12-17)
 
 
