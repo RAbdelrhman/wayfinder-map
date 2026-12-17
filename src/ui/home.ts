@@ -1,4 +1,6 @@
 import { setTrustedHtml } from './trustedHtml.js';
+import { GALLERY_PATH } from '../standalone.js';
+import { galleryRepo, mountGallery } from './standaloneGallery.js';
 import { readRouteJson, routeData } from './routeData.js';
 import type { HomeState } from '../home.js';
 import type { AuthFlowState } from '../authFlow.js';
@@ -652,10 +654,13 @@ const route = parseRepoPagePath(window.location.pathname);
 if (route?.prototypes === true) window.location.replace(repoPath(route.repo));
 const page:
   | { kind: 'home' }
+  | { kind: 'prototypes' }
   | { kind: 'repository'; repo: string }
   | { kind: 'draft'; repo: string; draftId: string }
   | { kind: 'new-map' } =
-  window.location.pathname === '/new-map'
+  window.location.pathname === GALLERY_PATH
+    ? { kind: 'prototypes' }
+    : window.location.pathname === '/new-map'
     ? { kind: 'new-map' }
     : route?.draftId !== undefined
       ? { kind: 'draft', repo: route.repo, draftId: route.draftId }
@@ -675,6 +680,7 @@ navigation = mountNavigation({
   topbar: need('nav-topbar'),
   topbarRoot: need('topbar'),
   page: navigationPage,
+  ...(page.kind === 'prototypes' ? { onGallery: galleryPage() } : {}),
   repo: navigationRepo,
   mapNumber: null,
   view: 'map',
@@ -696,6 +702,15 @@ window.addEventListener('popstate', () => {
   navigation?.setRepositoryView(view);
 });
 
+function galleryPage(): NonNullable<Parameters<typeof mountNavigation>[0]['onGallery']> {
+  const render = mountGallery(els.main, galleryRepo(location.search));
+  return state => {
+    render(state);
+    setSynced(state.loading ? 'Loading prototypes' : state.failures.length ? 'Some prototypes could not be loaded' : syncedLabel(0));
+    setSyncBusy(state.loading);
+  };
+}
+
 async function run(work: () => Promise<unknown> | unknown): Promise<void> {
   try {
     await work();
@@ -715,6 +730,16 @@ async function run(work: () => Promise<unknown> | unknown): Promise<void> {
 }
 
 async function show(refresh = false): Promise<void> {
+  if (page.kind === 'prototypes') {
+    document.title = 'Prototypes · Wayfinder';
+    void syncAccountMark();
+    if (refresh) {
+      setSyncBusy(true);
+      try { await navigation?.refreshGallery?.(); }
+      finally { setSyncBusy(false); }
+    }
+    return;
+  }
   if (refresh) setSyncBusy(true);
   else if (page.kind === 'repository') {
     if (repositoryPage?.snapshot() == null) paint(repositoryLoadingHtml(page.repo, repositoryViewOf(window.location.search)), 'repository-sheet');

@@ -4,13 +4,15 @@ import { archivedMapsPath, mapPath, repoPath, scopedApiPath } from '../repoRoute
 import { escapeHtml } from './markdown.js';
 import { clickedOutside } from './outsideClick.js';
 import { loadWayfinderRepositories } from './wayfinderRepositories.js';
+import { galleryNavigation, galleryRepo, readGallery } from './standaloneGallery.js';
+import type { GalleryState } from './standaloneGallery.js';
 import { allTickets, miniRing, paintIcons, repoIconHtml } from './chrome.js';
 import { bone } from './skeleton.js';
 import { autoMapMarkHtml, autoMapMenuHtml } from './autoMap.js';
 import type { AutoMapMenuState } from './autoMap.js';
 
 export type NavigationView = 'map' | 'table' | 'prototypes';
-export type NavigationPage = 'home' | 'repository' | 'new-map' | 'map' | 'settings';
+export type NavigationPage = 'home' | 'repository' | 'new-map' | 'map' | 'settings' | 'prototypes';
 
 export interface JumpDestination {
   kind: 'repository' | 'map' | 'ticket';
@@ -41,9 +43,11 @@ export interface NavigationOptions {
   onAutoMapToggle?: () => void;
   /** The map-name menu's "Auto map settings…" link was chosen. */
   onAutoMapSettings?: () => void;
+  onGallery?: (state: GalleryState) => void;
 }
 
 export interface NavigationController {
+  refreshGallery?: () => Promise<void>;
   /** The label of the map-name menu's Start next item, or null to hide it. */
   setStartNext(label: string | null): void;
   /** The map-name menu's Auto map switch and the mark beside the map name, or null to hide them. */
@@ -97,7 +101,7 @@ export function navFooterHtml(page: NavigationPage): string {
   </div>`;
 }
 
-const NAV_KEYS = ['data-nav-action', 'data-nav-disclose', 'data-nav-retry', 'data-nav-flyout-trigger', 'href'] as const;
+const NAV_KEYS = ['data-nav-action', 'data-nav-disclose', 'data-standalone-disclose', 'data-nav-retry', 'data-nav-flyout-trigger', 'href'] as const;
 
 /** A selector that finds the same sidebar control after a redraw: its id, its data-nav-* value, or its link. */
 export function sidebarFocusKey(element: Element): string | null {
@@ -252,7 +256,7 @@ function scopeMenuMarkup(id: string, label: string, repositories: readonly strin
 
 /** Repository and map pages hand the sidebar their snapshot; /new-map has none, so the sidebar fetches the expanded repository's maps itself. */
 export function sidebarLoadsMaps(page: NavigationPage): boolean {
-  return page === 'new-map';
+  return page === 'new-map' || page === 'prototypes';
 }
 
 export function mountNavigation(options: NavigationOptions): NavigationController {
@@ -282,6 +286,11 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
   const snapshotErrors = new Set<string>();
   const snapshotRequests = new Map<string, Promise<MapSnapshot | null>>();
   const expandedRepos = new Set<string>();
+  const galleryScope = page === 'prototypes' ? galleryRepo(location.search) : null;
+  const galleryExpanded = new Set<string>(galleryScope ? [galleryScope.toLowerCase()] : []);
+  let gallery: GalleryState = { items: [], failures: [], loading: true };
+  let galleryRequest = 0;
+  let galleryReadAt = 0;
   const mapCounts = readMapCounts();
 
   function storeSnapshot(repo: string, snapshot: MapSnapshot): void {
@@ -418,7 +427,7 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
     renderSidebar();
     renderTopbar();
     if (openMenu !== null) {
-      if (menu.startsWith('flyout-')) {
+      if (menu.startsWith('flyout-') && menu !== 'flyout-prototypes') {
         const index = Number(menu.slice('flyout-'.length));
         const repo = repositories[index];
         if (repo !== undefined) void getMapSnapshot(repo);
@@ -490,6 +499,7 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
     const newMapHref = page === 'repository' && currentRepo !== null ? `/new-map?repo=${encodeURIComponent(currentRepo)}` : '/new-map';
     const repoRows = renderRepoRows();
     const compactMarks = renderCompactRepoMarks();
+    const prototypes = galleryNavigation(gallery, page === 'prototypes', galleryScope, galleryExpanded, openMenu === 'flyout-prototypes');
     const existingFooter = sidebar.querySelector<HTMLElement>('.nav-footer');
     const treeScroll = sidebar.querySelector<HTMLElement>('.tree')?.scrollTop ?? null;
     const railScroll = sidebar.querySelector<HTMLElement>('.mini-repos')?.scrollTop ?? null;
@@ -507,6 +517,7 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
           <a class="row${homeCurrent ? ' is-on' : ''}" href="/"${homeCurrent ? ' aria-current="page"' : ''}>${iconName('home')}<span class="grow">Home</span></a>
           <h2 class="tree-label" id="nav-repositories-title">Repositories</h2>
           <ul class="nav-tree" aria-labelledby="nav-repositories-title">${repoRows}</ul>
+          ${prototypes.tree}
         </div>
       </div>
       <div class="nav-compact-content mini"${expanded ? ' hidden' : ''}>
@@ -516,6 +527,7 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
         <a class="rail-btn${homeCurrent ? ' is-on' : ''}" href="/"${homeCurrent ? ' aria-current="page"' : ''} data-tip="Home" aria-label="Home">${iconName('home')}</a>
         <span class="mini-sep" role="separator"></span>
         <ul class="mini-repos" aria-label="Repositories">${compactMarks}</ul>
+        ${prototypes.rail}
       </div>
       ${navFooterHtml(page)}
     </nav>`);
@@ -564,6 +576,8 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
       setTrustedHtml(topbar, '<span class="page-title" aria-current="page">Start a new map</span>');
     } else if (page === 'settings') {
       setTrustedHtml(topbar, '<span class="page-title" aria-current="page">Settings</span>');
+    } else if (page === 'prototypes') {
+      setTrustedHtml(topbar, '<span class="page-title" aria-current="page">Prototypes</span>');
     } else {
       setTrustedHtml(topbar, '<span class="page-title" aria-current="page">Home</span>');
     }
@@ -615,7 +629,23 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
     paletteTrigger = null;
   }
 
-  async function loadRepositories(): Promise<void> {
+  async function loadGallery(refresh = false): Promise<void> {
+    const request = ++galleryRequest;
+    const sources = [...repositories];
+    if (currentRepo) sources.push(currentRepo);
+    if (galleryScope) sources.push(galleryScope);
+    gallery = { ...gallery, loading: true, failures: [] };
+    options.onGallery?.(gallery);
+    const result = await readGallery(sources, getJson, refresh);
+    if (request !== galleryRequest) return;
+    if (repositoryListFailed) result.failures.unshift('Repositories');
+    galleryReadAt = Date.now();
+    gallery = result;
+    renderSidebar();
+    options.onGallery?.(gallery);
+  }
+
+  async function loadRepositories(refresh = false): Promise<void> {
     try {
       repositories = await loadWayfinderRepositories(localStorage, getJson);
       repositoryListLoaded = true;
@@ -629,6 +659,7 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
     renderTopbar();
     renderPaletteResults();
     if (paletteOpen && paletteQuery.trim().length >= 2) void searchAllRepositories();
+    await loadGallery(refresh);
   }
 
   async function searchAllRepositories(): Promise<void> {
@@ -684,6 +715,17 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
     if (jump !== null) {
       event.preventDefault();
       openPalette(jump);
+      return;
+    }
+    const standalone = target.closest<HTMLButtonElement>('[data-standalone-disclose]')?.dataset['standaloneDisclose'];
+    if (standalone) {
+      const key = standalone.toLowerCase();
+      if (!galleryExpanded.delete(key)) galleryExpanded.add(key);
+      renderSidebar();
+      return;
+    }
+    if (target.closest('[data-nav-action="retry-standalone"]')) {
+      void loadRepositories(true);
       return;
     }
     const disclosure = target.closest<HTMLButtonElement>('[data-nav-disclose]');
@@ -840,8 +882,12 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
   setShellExpanded(expanded, false);
   renderTopbar();
   void loadRepositories();
+  window.addEventListener('focus', () => {
+    if (!gallery.loading && Date.now() - galleryReadAt >= 60_000) void loadGallery();
+  });
 
   return {
+    refreshGallery: () => loadRepositories(true),
     setStartNext(label) {
       if (label === startNextLabel) return;
       startNextLabel = label;

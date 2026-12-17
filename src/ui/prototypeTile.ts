@@ -7,6 +7,12 @@ import { canvasEntryAttrs } from './canvasEntry.js';
 const PREVIEW_WIDTH = 1280;
 const PREVIEW_HEIGHT = 800;
 
+/** Use the same sandbox and layout for map tiles and standalone boards without a poster. */
+export function prototypePreviewHtml(url: string): string {
+  return `<iframe name="wayfinder-preview" src="${escapeHtml(url)}" sandbox="allow-scripts" allow="focus-without-user-activation 'none'" loading="lazy" tabindex="-1" aria-hidden="true" title=""
+            width="${String(PREVIEW_WIDTH)}" height="${String(PREVIEW_HEIGHT)}"></iframe>`;
+}
+
 export interface TileText {
   /** Small line above the title, e.g. `#8 · Home page map`. */
   eyebrow: string;
@@ -72,8 +78,7 @@ export function prototypeTileHtml(repo: string, prototype: Prototype, text: Tile
     url === null
       ? `<div class="proto-thumb is-empty"><span>No preview saved for this prototype</span></div>`
       : `<a class="proto-thumb" href="${escapeHtml(url)}" ${canvasEntryAttrs(repo, prototype, text.title)} aria-label="Open ${escapeHtml(text.title)}">
-          <iframe name="wayfinder-preview" src="${escapeHtml(url)}" sandbox="allow-scripts" allow="focus-without-user-activation 'none'" loading="lazy" tabindex="-1" aria-hidden="true" title=""
-            width="${String(PREVIEW_WIDTH)}" height="${String(PREVIEW_HEIGHT)}"></iframe>
+          ${prototypePreviewHtml(url)}
           <span class="proto-open">Open ↗</span>
         </a>`;
   const title =

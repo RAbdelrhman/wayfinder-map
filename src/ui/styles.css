@@ -1942,6 +1942,186 @@ tbody tr.is-selected {
   padding: 26px 30px 80px;
 }
 
+/* The global gallery holds only canvases without a parent map. */
+.tree .standalone-label {
+  padding: 10px 0 2px;
+}
+.standalone-label .row {
+  color: inherit;
+}
+.standalone-target {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  background: var(--wash);
+  border: 1px solid var(--hairline);
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.standalone-gallery {
+  width: min(1140px, 100%);
+  container-type: inline-size;
+}
+.standalone-gallery .wf-head > .i {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  padding: 9px;
+  background: var(--wash);
+}
+.standalone-controls,
+.standalone-controls label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.standalone-controls label {
+  height: 42px;
+  border: 1px solid var(--hairline);
+  border-radius: 11px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  background: var(--surface-1);
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.standalone-controls label:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.standalone-controls label:focus-within {
+  outline: 2px solid var(--state-claimed);
+  outline-offset: 2px;
+}
+.standalone-controls :is(input, select) {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-primary);
+  min-width: 0;
+  font: inherit;
+  padding: 0;
+  height: 100%;
+}
+.standalone-controls input {
+  flex: 1;
+  font-size: 14px;
+}
+.standalone-controls select {
+  cursor: pointer;
+  font-weight: 600;
+}
+.standalone-controls option {
+  background: var(--surface-1);
+}
+#standalone-count {
+  color: var(--text-muted);
+  font-size: 13px;
+  margin: 12px 0 18px;
+}
+.standalone-results,
+.standalone-results section {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.standalone-results h2,
+.standalone-details p {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-size: 15px;
+}
+.standalone-results section + section {
+  margin-top: 12px;
+}
+.standalone-card {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface-1);
+}
+.standalone-card .standalone-preview {
+  width: 100%;
+  align-self: center;
+  border-bottom: 0;
+  border-right: 1px solid var(--hairline);
+}
+.standalone-preview img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.standalone-details {
+  display: grid;
+  align-content: center;
+  gap: 10px;
+  padding: 18px 22px;
+  min-width: 0;
+}
+.standalone-details h3 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.standalone-details h3 a {
+  color: inherit;
+  text-decoration: none;
+}
+.standalone-card:has(a:hover) h3 a {
+  text-decoration: underline;
+}
+.standalone-details p {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.standalone-details dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 32px;
+  margin: 4px 0 0;
+}
+.standalone-details dt {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+.standalone-details dd {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.standalone-details .standalone-target {
+  font-size: 13px;
+  padding: 4px 8px;
+}
+@container (max-width: 860px) {
+  .standalone-card { grid-template-columns: 260px minmax(0, 1fr); }
+}
+@container (max-width: 620px) {
+  .standalone-card { grid-template-columns: minmax(0, 1fr); }
+  .standalone-card .standalone-preview { border-right: 0; border-bottom: 1px solid var(--hairline); }
+  .standalone-controls { align-items: stretch; flex-direction: column; }
+  .standalone-controls label:first-child { flex: none; }
+  .standalone-controls label { justify-content: space-between; }
+}
+
 .section {
   margin-top: 30px;
 }

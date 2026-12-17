@@ -39,6 +39,9 @@ export const PANEL_KEY = 'F';
 
 /** What the viewer knows about the open canvas. */
 export interface FeedbackContext {
+  /** A gallery canvas has a verified issue or a locally registered T3 Code thread. */
+  standalone?: boolean;
+  threadLinked?: boolean;
   /** The canvas route's URL, which keys its unsent feedback. */
   url: string;
   title: string;
@@ -363,7 +366,7 @@ export class CanvasFeedback {
         `<button type="button" role="tab" class="seg${this.paneTab === id ? ' is-on' : ''}" aria-selected="${String(this.paneTab === id)}" data-fb-tab="${id}"${id === 'feedback' ? ` aria-keyshortcuts="${shortcutAria(shortcutAssignments().panel)}"` : ''}>${label}${id === 'feedback' && n ? ` ${badge}` : ''}</button>`;
       return { bar: '', row, tabs: `<div class="segmented cf-tabs" role="tablist" aria-label="Pane view">${tab('canvas', 'Canvas')}${tab('feedback', 'Feedback')}</div>` };
     }
-    const chip = session.posted && context.ticket !== null ? `<span class="cf-chip is-ok">${icon(CHECK)}Posted to GitHub · #${String(context.ticket)}</span>` : '';
+    const chip = session.posted ? `<span class="cf-chip is-ok">${icon(CHECK)}${context.ticket === null ? 'Sent to T3 Code' : `Posted to GitHub · #${String(context.ticket)}`}</span>` : '';
     const toggle = `<button type="button" class="ghost cf-toggle${this.panelOpen ? ' is-on' : ''}" data-fb-act="panel" aria-pressed="${String(this.panelOpen)}" aria-controls="vw-feedback" aria-keyshortcuts="${shortcutAria(shortcutAssignments().panel)}" title="Feedback panel (${shortcutAssignments().panel})">${icon(FEEDBACK_ICONS.panel)}<span class="vw-lbl">Feedback</span>${badge}<kbd>${shortcutAssignments().panel}</kbd></button>`;
     return { bar: `${chip}${toggle}<span class="vw-sep"></span>`, row, tabs: '' };
   }
@@ -638,24 +641,37 @@ export class CanvasFeedback {
     return canvasNotesComment(this.notesContext(context), this.marks);
   }
   private card(context: FeedbackContext, posted: boolean): string {
-    const ticket = context.ticket === null ? '' : `#${String(context.ticket)}`;
+    const thread = context.standalone && context.ticket === null;
+    const ticket = thread ? 'T3 Code' : context.ticket === null ? '' : `#${String(context.ticket)}`;
     const sent = posted ? this.session()?.posted : null;
     const md = sent ? sent.body : this.comment(context);
     const url = sent?.url ?? null;
-    const open = posted && url !== null ? `<a class="ghost cf-sm" href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${icon(EXTERNAL)}Open</a>` : '';
-    return `<article class="cf-gh" aria-label="${posted ? 'Posted' : 'Comment'} on ${ticket}">
-      <header class="cf-gh-head"><span>${posted ? 'Posted' : 'Comment'} on <b>${escapeHtml(context.title)}</b></span>${open}</header>
+    const open = posted && url ? `<a class="ghost cf-sm" href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${icon(EXTERNAL)}Open</a>` : '';
+    const heading = thread ? (posted ? 'Sent notes for' : 'Notes for') : (posted ? 'Posted on' : 'Comment on');
+    return `<article class="cf-gh" aria-label="${heading} ${ticket}">
+      <header class="cf-gh-head"><span>${heading} <b>${escapeHtml(context.title)}</b></span>${open}</header>
       <div class="cf-gh-tabs segmented" role="group" aria-label="Preview of the comment on ${ticket}"><button type="button" class="seg${this.markdownView ? '' : ' is-on'}" aria-pressed="${String(!this.markdownView)}" data-fb-view="rendered">Preview</button><button type="button" class="seg${this.markdownView ? ' is-on' : ''}" aria-pressed="${String(this.markdownView)}" data-fb-view="markdown">Markdown</button></div>
       ${this.markdownView ? `<pre class="cf-gh-md">${escapeHtml(md)}</pre>` : `<div class="cf-gh-body">${commentPreviewHtml(md)}</div>`}
     </article>`;
   }
   private panelHtml(context: FeedbackContext): string {
-    const ticket = context.ticket === null ? 'the prototype ticket' : `#${String(context.ticket)}`;
+    const thread = context.standalone && context.ticket === null;
+    const ticket = thread ? 'T3 Code' : context.ticket === null ? 'the prototype ticket' : `#${String(context.ticket)}`;
     const close = `<button type="button" class="iconbtn" data-fb-act="panel-close" aria-label="Close the feedback panel (${shortcutAssignments().panel})" title="Close (${shortcutAssignments().panel})">${icon(CLOSE)}</button>`;
     if (this.panel === 'review') {
       const session = this.session();
       const posting = session?.posting ?? false;
       const failed = !posting && session?.failed != null;
+      if (thread) {
+        const error = failed && session ? `<p role="alert">${escapeHtml(session.failed ?? '')} Your notes are still here.</p>` : '';
+        const copy = session?.copied ? 'Copied' : 'Copy notes';
+        const linked = context.threadLinked;
+        const description = linked ? 'These notes go to the T3 Code thread that created this prototype.' : 'This prototype has no linked thread on this computer. Copy the notes into T3 Code.';
+        const send = linked ? `<button type="button" class="primary" data-fb-act="post"${posting ? ' disabled aria-busy="true"' : ''}>${posting ? 'Sending…' : 'Send to T3 Code'}</button>` : '';
+        return `<header class="cf-panel-head"><button type="button" class="iconbtn" data-fb-act="panel-edit" aria-label="Back to edit">${icon(FEEDBACK_ICONS.left)}</button><h2>Review before sending</h2><span class="topbar-spacer"></span>${close}</header>
+          <div class="cf-panel-body"><p class="cf-muted">${description}</p>${error}${this.card(context, false)}</div>
+          <footer class="cf-panel-foot"><button type="button" class="${linked ? 'ghost' : 'primary'}" data-fb-act="copy-notes">${copy}</button><span class="topbar-spacer"></span>${send}</footer>`;
+      }
       const where = context.ticket === null ? 'GitHub' : `GitHub · #${String(context.ticket)}`;
       const check = this.ticketUrl(context);
       // The side pane and the floating window hide the canvas on this tab, so the bar's explanation shows here.
@@ -670,8 +686,8 @@ export class CanvasFeedback {
         <footer class="cf-panel-foot"><button type="button" class="ghost" data-fb-act="panel-edit">Edit</button><span class="topbar-spacer"></span><button type="button" class="primary" data-fb-act="post"${disabled}>${label}</button></footer>`;
     }
     if (this.panel === 'posted' && this.session()?.posted) {
-      return `<header class="cf-panel-head"><span class="cf-ok">${icon(CHECK)}</span><h2>Posted to GitHub · ${ticket}</h2><span class="topbar-spacer"></span>${close}</header>
-        <div class="cf-panel-body"><p class="cf-muted">${T3_NEXT}</p>${this.card(context, true)}</div>
+      return `<header class="cf-panel-head"><span class="cf-ok">${icon(CHECK)}</span><h2>${thread ? 'Sent to T3 Code' : `Posted to GitHub · ${ticket}`}</h2><span class="topbar-spacer"></span>${close}</header>
+        <div class="cf-panel-body">${thread ? '' : `<p class="cf-muted">${T3_NEXT}</p>`}${this.card(context, true)}</div>
         <footer class="cf-panel-foot"><span class="topbar-spacer"></span><button type="button" class="ghost" data-fb-act="panel-fresh">Start new feedback</button></footer>`;
     }
     const page = this.currentPage(context);
@@ -1114,23 +1130,25 @@ export class CanvasFeedback {
   private async post(): Promise<void> {
     const context = this.host.context();
     const session = this.session();
-    if (!context || !session || context.ticket === null || session.posting || !session.marks.length) return;
+    if (!context || !session || (context.ticket === null && !(context.standalone && context.threadLinked)) || session.posting || !session.marks.length) return;
     const repo = prototypeAssetRepo(context.url.split(/[?#]/)[0] ?? '');
     if (!repo) return;
     const ticket = context.ticket;
     const body = this.comment(context);
     session.posting = true;
     session.failed = null;
-    this.say(`Posting to GitHub, #${String(ticket)}…`);
+    this.say(ticket === null ? 'Sending to T3 Code…' : `Posting to GitHub, #${String(ticket)}…`);
     this.repaint();
     // The person may edit, or open another canvas, while GitHub answers: only the sent body counts.
     const here = (): boolean => this.session() === session;
     let focus: 'bar' | 'post' | null = null;
     try {
-      const result = (await (this.host.post ?? postJson)(scopedApiPath(repo, 'canvas-notes'), { ticket, body })) as { url?: unknown; handOffId?: unknown; linkedThread?: unknown };
-      const url = typeof result.url === 'string' && result.url.startsWith('https://github.com/') ? result.url : `https://github.com/${repo}/issues/${String(ticket)}`;
+      const input = { ticket, body, ...(context.standalone ? { canvas: context.url } : {}) };
+      const result = (await (this.host.post ?? postJson)(scopedApiPath(repo, 'canvas-notes'), input)) as { url?: unknown; handOffId?: unknown; linkedThread?: unknown; sentToThread?: unknown };
+      if (ticket === null && result.sentToThread !== true) throw new Error('T3 Code did not confirm delivery.');
+      const url = ticket === null ? '' : typeof result.url === 'string' && result.url.startsWith('https://github.com/') ? result.url : `https://github.com/${repo}/issues/${String(ticket)}`;
       const sent: Posted = { url, body, at: Date.now(), handOffId: typeof result.handOffId === 'string' ? result.handOffId : null, linkedThread: result.linkedThread === true };
-      session.last = sent;
+      if (ticket !== null) session.last = sent;
       const current = here() ? this.host.context() : null;
       if (current && this.comment(current) === body) {
         session.posted = sent;
@@ -1140,17 +1158,21 @@ export class CanvasFeedback {
         if (this.panel === 'review') this.panel = 'posted';
         this.editing = null;
         this.tool = null;
+        if (ticket === null) {
+          this.say('Sent to T3 Code.');
+          return;
+        }
         // E: the panel closes and the bar over the canvas says where the notes went.
         if (current.size === 'full') this.panelOpen = false;
         else this.paneTab = 'canvas';
         focus = 'bar';
         this.say(`Posted to GitHub, #${String(ticket)}. ${T3_NEXT}`);
-      } else if (here()) this.say(`Posted to GitHub, #${String(ticket)}. Your later edits are not in it yet.`);
+      } else if (here()) this.say(`${ticket === null ? 'Sent to T3 Code' : `Posted to GitHub, #${String(ticket)}`}. Your later edits are not in it yet.`);
     } catch (error) {
       if (here()) {
         session.failed = (error as Error).message;
         focus = 'post';
-        this.say(`Not posted to #${String(ticket)}. Your notes are still here.`);
+        this.say(ticket === null ? 'Could not send to T3 Code. Your notes are still here.' : `Not posted to #${String(ticket)}. Your notes are still here.`);
       }
     } finally {
       session.posting = false;
@@ -1220,6 +1242,23 @@ export class CanvasFeedback {
     if (this.session() !== session) return;
     this.paint();
     this.focusBar();
+  }
+
+  private async copyNotes(): Promise<void> {
+    const session = this.session();
+    if (!session) return;
+    const body = this.comment();
+    try {
+      await navigator.clipboard.writeText(body);
+      if (this.session() !== session || body !== this.comment()) return;
+      session.copied = true;
+      this.say('Notes copied.');
+    } catch {
+      if (this.session() !== session) return;
+      this.markdownView = true;
+      session.failed = 'Clipboard unavailable. Select the Markdown below to copy your notes.';
+    }
+    this.paint();
   }
 
   private async copyMessage(): Promise<void> {
@@ -1474,7 +1513,10 @@ export class CanvasFeedback {
           this.tool = null;
           this.editing = null;
           const session = this.session();
-          if (session) session.failed = null;
+          if (session) {
+            session.failed = null;
+            session.copied = false;
+          }
           return this.repaint();
         }
         case 'panel-edit':
@@ -1502,6 +1544,8 @@ export class CanvasFeedback {
           return void this.openLinkedThread();
         case 'bar-copy':
           return void this.copyMessage();
+        case 'copy-notes':
+          return void this.copyNotes();
         case 'panel-fresh': {
           const session = this.session();
           if (session) {
