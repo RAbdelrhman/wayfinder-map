@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.31](https://github.com/RAbdelrhman/wayfinder-map/compare/v0.2.30...v0.2.31) (2026-12-17)
+
+
+### Bug Fixes
+
+* match the Prototypes Group by menu to the approved gallery design ([#407](https://github.com/RAbdelrhman/wayfinder-map/issues/407)) ([b5c9e29](https://github.com/RAbdelrhman/wayfinder-map/commit/b5c9e29a59d2625eaf812def09d1404df1cb5a02))
+
 ## [0.2.30](https://github.com/RAbdelrhman/wayfinder-map/compare/v0.2.29...v0.2.30) (2026-12-17)
 
 
