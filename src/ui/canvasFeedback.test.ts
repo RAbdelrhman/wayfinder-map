@@ -936,6 +936,37 @@ describe('arrow keys step the outline out to its containers and back (#393)', ()
     expect(shown(view)).toBe('Alpha map 3 tickets');
   });
 
+  it('outlines the pointer’s part, not a target step asked before the pointer moved, whichever answer comes first', () => {
+    const view = targeted();
+    press(view, 'ArrowUp');
+    const stepAsked = hitTests(view).at(-1)!;
+    move(view, 300, 300);
+    answer(view, { name: 'Footer', selector: '#footer', rect: { left: 0, top: 280, width: 800, height: 40 } });
+    expect(shown(view)).toBe('Footer');
+    answerTo(view, stepAsked, { ...title, chain: [row, list] });
+    expect(shown(view)).toBe('Footer');
+  });
+
+  it('asks a target’s containers again after a step answer misses', () => {
+    const view = targeted();
+    press(view, 'ArrowUp');
+    view.feedback.onHit({ requestId: hitTests(view).at(-1)!['requestId'] as number, miss: true });
+    view.send.mockClear();
+    press(view, 'ArrowUp');
+    expect(hitTests(view)).toEqual([expect.objectContaining({ selector: '#row1-title' })]);
+  });
+
+  it('drops a target step still being asked when the page or option changes', () => {
+    const view = targeted();
+    press(view, 'ArrowUp');
+    view.context.option = 'A';
+    view.feedback.stateChanged();
+    view.feedback.onTargets([{ name: 'Alpha map', selector: '#row1-title', rect: title.rect }]);
+    view.send.mockClear();
+    view.feedback.onLayout([], { left: 0, top: 0, width: 800, height: 600 });
+    expect(hitTests(view).filter((message) => message['selector'] === '#row1-title')).toHaveLength(0);
+  });
+
   it('re-asks a focused target’s steps, not the remembered pointer, when the canvas moves', () => {
     const view = mount({});
     view.click('[data-fb-tool="element"]');
@@ -968,6 +999,12 @@ describe('arrow keys step the outline out to its containers and back (#393)', ()
     expect(view.key('ArrowDown')).toBe(true);
     expect(hitTests(view)).toHaveLength(0);
     expect(view.key('ArrowDown', view.$('#vw-feedback')!)).toBe(false);
+  });
+
+  it('leaves the side panel its arrows while a pointer outline shows', () => {
+    const view = hovered();
+    expect(view.key('ArrowUp', view.$('#vw-feedback')!)).toBe(false);
+    expect(shown(view)).toBe('Alpha map');
   });
 
   it('leaves arrows alone with no element or colour tool, and still moves a focused pin', () => {

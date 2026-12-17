@@ -175,8 +175,14 @@ export class CanvasFeedback {
    * want, and whether a press (not a canvas move) asked, which is said aloud.
    */
   private stepping: { requestId: number; target: string; level: number; announce: boolean } | null = null;
-  /** The newest step question; a pointer hover asked before it is older than the outline the step placed. */
+  /**
+   * The newest step and pointer hover questions. The outline belongs to whichever was asked last, so an answer
+   * asked before the other is dropped.
+   */
   private lastStep = 0;
+  private lastHover = 0;
+  /** Set while a repaint puts focus back on the element it rebuilt, which is not a move to another target. */
+  private refocusing = false;
   /** Keyed by the element's selector, which the canvas sends: it survives filtering and scrolling. */
   private targets: { key: string; name: string; rect: Rect }[] = [];
   /** Each moved pin's latest movement question; older answers are dropped. */
@@ -517,7 +523,11 @@ export class CanvasFeedback {
         insertTrustedHtml(kept, 'afterend', html.slice(capture.length));
       } else setTrustedHtml(this.marksLayer, html);
       this.marksHtml = html;
-      if (focused) [...this.marksLayer.querySelectorAll<HTMLElement>(`[${focused.name}]`)].find((el) => el.getAttribute(focused.name) === focused.value)?.focus({ preventScroll: true });
+      if (focused) {
+        this.refocusing = true;
+        [...this.marksLayer.querySelectorAll<HTMLElement>(`[${focused.name}]`)].find((el) => el.getAttribute(focused.name) === focused.value)?.focus({ preventScroll: true });
+        this.refocusing = false;
+      }
     }
     this.placePopover();
   }
@@ -780,8 +790,8 @@ export class CanvasFeedback {
     }
     // A late answer about another canvas, page or option describes nothing on screen.
     if (asked.where !== this.where(context)) return;
-    if (hit.miss) return;
     if (purpose === 'step') return this.stepped(hit, asked);
+    if (hit.miss) return;
     if (hit.palette) this.palette = hit.palette;
     if (purpose === 'near') {
       // A moved pin takes the name of whatever it now sits on.
@@ -877,7 +887,7 @@ export class CanvasFeedback {
       return;
     }
     this.hoverPending = true;
-    this.request('hover', x, y);
+    this.lastHover = this.request('hover', x, y) ?? this.lastHover;
   }
   /** The part the outline shows: the exact part, or the container the arrow keys widened it to. */
   private outlined(): CanvasPart | null {
@@ -902,10 +912,13 @@ export class CanvasFeedback {
     this.lastStep = requestId;
     this.stepping = { requestId, target: key, level, announce: announce || (pending?.target === key && pending.announce) };
   }
-  private stepped(hit: Extract<CanvasHit, { x: number }>, asked: { x: number; y: number }): void {
+  private stepped(hit: CanvasHit, asked: { x: number; y: number }): void {
     const stepping = this.stepping;
     if (stepping?.requestId !== hit.requestId) return;
+    // Answered, even by a miss: the next press asks again.
     this.stepping = null;
+    // A miss outlines nothing, and a pointer hover asked since the step is the newer outline.
+    if (hit.miss || hit.requestId < this.lastHover) return;
     // Focus moved on before the answer: the outline belongs to the target focused now. An answer for another
     // element came from the point because the target's selector no longer finds it: it says nothing about the target.
     if (this.focusedTarget() !== stepping.target || hit.selector !== stepping.target || !hit.rect || !hit.name) return;
@@ -931,10 +944,10 @@ export class CanvasFeedback {
     return active instanceof HTMLElement && this.marksLayer.contains(active) ? (active.dataset['fbTarget'] ?? null) : null;
   }
   /** Up widens the outline one container out, Down narrows it back, each stopping at its end. */
-  private step(by: 1 | -1): boolean {
+  private step(by: 1 | -1): void {
     const focused = this.focusedTarget();
     const hover = this.hover;
-    // The outline last placed wins: a keyboard target's while it keeps focus, else the pointer's.
+    // The outline shown is the one asked for last: the pointer's, or a keyboard target's while it keeps focus.
     if (hover && (hover.target === undefined ? this.pointer !== null : hover.target === focused)) {
       const level = clamp(hover.level + by, 0, hover.chain.length);
       const moved = level !== hover.level;
@@ -944,21 +957,20 @@ export class CanvasFeedback {
       // A canvas move is re-asking this target's containers: its answer keeps the level just chosen.
       const stepping = this.stepping;
       if (stepping && hover.target !== undefined && stepping.target === hover.target) stepping.level = level;
-      return true;
+      return;
     }
-    if (focused === null) return false;
+    if (focused === null) return;
     // Presses while the target's containers are still being asked add up; the answer applies them all.
     if (this.stepping?.target === focused) {
       this.stepping.level = Math.max(0, this.stepping.level + by);
       this.stepping.announce = true;
-      return true;
+      return;
     }
     if (by < 0) {
       this.say('Already the exact part.');
-      return true;
+      return;
     }
     this.stepFrom(focused, 1, true);
-    return true;
   }
 
   // ---------- actions ----------
@@ -1056,6 +1068,7 @@ export class CanvasFeedback {
     this.hoverPending = false;
     this.hoverAgain = null;
     this.requests.clear();
+    this.stepping = null;
     this.targets = [];
     this.askTargets();
     this.layout.clear();
@@ -1305,9 +1318,13 @@ export class CanvasFeedback {
     const typing = target?.closest('textarea, input:not([type=range]), select, [contenteditable]') !== null && target !== null;
     if (typing || event.defaultPrevented || event.isComposing) return false;
     const selecting = (this.tool === 'element' || this.tool === 'color') && this.editing === null;
-    if (selecting && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !target?.closest('[data-fb-mark]'))
-      // Taken even with nothing to step, so the page never scrolls under the tool; the side panel keeps its arrows.
-      return this.step(event.key === 'ArrowUp' ? 1 : -1) || !this.aside.contains(target);
+    if (selecting && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !target?.closest('[data-fb-mark]')) {
+      // The side panel keeps its arrows. Elsewhere they are taken even with nothing to step, so the page never
+      // scrolls under the tool.
+      if (this.aside.contains(target)) return false;
+      this.step(event.key === 'ArrowUp' ? 1 : -1);
+      return true;
+    }
     if (event.repeat) return false;
     const letter = shortcutFromEvent(event);
     const assignments = shortcutAssignments();
@@ -1518,7 +1535,7 @@ export class CanvasFeedback {
     // target while the pointer's outline shows: the arrows now step from the target.
     root.addEventListener('focusin', (event) => {
       const hover = this.hover;
-      if (!hover || !(event.target instanceof HTMLElement)) return;
+      if (!hover || this.refocusing || !(event.target instanceof HTMLElement)) return;
       // Off the canvas (the toolbar, the panel) a target's stepped outline no longer belongs to anything focused.
       if (!this.marksLayer.contains(event.target)) {
         if (hover.target === undefined) return;
