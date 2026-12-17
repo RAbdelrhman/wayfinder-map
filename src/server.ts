@@ -91,6 +91,18 @@ const MIME: Record<string, string> = {
 /** How long a map's prototype list is reused before GitHub is asked again. */
 const PROTOTYPE_TTL_MS = 60_000;
 const REPO_ICON_RETRY_MS = 60_000;
+/** How long a ticket or canvas link waits on GitHub before opening from what is already known, as the canvas viewer's head lookup does. */
+const DESTINATION_READ_MS = 15_000;
+
+/** The promise's result, or a rejection once `ms` pass first. The read itself carries on and may still land. */
+function withinDeadline<T>(promise: Promise<T>, ms: number, problem: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(problem)), ms);
+    timer.unref();
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
 
 /**
  * Prototype files are repo code, so they run sandboxed: an opaque origin cannot read
@@ -170,6 +182,8 @@ export interface ServeOptions {
   startNextIntervalMs?: number;
   /** How long posting canvas notes waits on T3 Code for the thread an issue is linked to. Tests shorten it. */
   linkedThreadDeadlineMs?: number;
+  /** How long a ticket or canvas link waits on GitHub before opening from what is already known. Tests shorten it. */
+  destinationReadMs?: number;
   /** Replaces the headless CLI that rates a ticket with a model (#166) in tests. */
   ratingRunner?: CliRun;
   /** Replaces the Codex app-server read of its rate limits (#184). Off when tests inject a `fetcher`, so they never start Codex. */
@@ -315,6 +329,7 @@ export async function startServer({
   autoMapBatchMs,
   startNextIntervalMs,
   linkedThreadDeadlineMs = 2_000,
+  destinationReadMs = DESTINATION_READ_MS,
   ratingRunner,
   codexLimits,
   stallSettings: givenStallSettings,
@@ -434,6 +449,8 @@ export async function startServer({
     repositories.clear();
     startupChecks.clear();
     prototypeCache.clear();
+    prototypesKnown.clear();
+    destinationChecks.clear();
     prototypeFiles.clear();
   };
   const observeAccount = (account: HomeAccount): void => {
@@ -610,6 +627,10 @@ export async function startServer({
 
   /** One entry per repository and map, since every prototype list costs GitHub calls. */
   const prototypeCache = new Map<string, { at: number; list: Promise<Prototype[]> }>();
+  /** Each prototype list GitHub last gave, kept past its cache life so a link can open while GitHub is unreachable. */
+  const prototypesKnown = new Map<string, { at: number; list: Prototype[] }>();
+  /** For a link whose ticket a re-read did not find on its map, the snapshot that re-read gave. */
+  const destinationChecks = new Map<string, string>();
 
   const clones =
     workspaces ??
@@ -633,16 +654,32 @@ export async function startServer({
     const snapshot = await repositories.snapshot(forRepo, false, mapNumber === null ? [] : [mapNumber]);
     const map = mapNumber === null ? null : snapshot.maps.find((candidate) => candidate.number === mapNumber);
     if (mapNumber !== null && map === undefined) return null;
-    const key = `${forRepo}#${mapNumber === null ? 'all' : String(mapNumber)}`;
+    const key = prototypeKey(forRepo, mapNumber);
     const cached = prototypeCache.get(key);
     if (!force && cached !== undefined && Date.now() - cached.at < PROTOTYPE_TTL_MS) return cached.list;
+    const at = Date.now();
     // Cache the ticket read as well: branches on settled maps need their ticket numbers.
     const list = map === null || map === undefined
       ? repositories.snapshot(forRepo, false, snapshot.maps.map((candidate) => candidate.number)).then((loaded) => fetchAllPrototypes(forRepo, loaded.maps, readPrototypeFile))
       : fetchPrototypes(forRepo, map, readPrototypeFile);
-    prototypeCache.set(key, { at: Date.now(), list });
-    list.catch(() => { if (prototypeCache.get(key)?.list === list) prototypeCache.delete(key); });
+    prototypeCache.set(key, { at, list });
+    list.then(
+      (value) => { if ((prototypesKnown.get(key)?.at ?? -1) <= at) prototypesKnown.set(key, { at, list: value }); },
+      () => { if (prototypeCache.get(key)?.list === list) prototypeCache.delete(key); },
+    );
     return list;
+  };
+  const prototypeKey = (forRepo: string, mapNumber: number | null): string => `${forRepo}#${mapNumber === null ? 'all' : String(mapNumber)}`;
+
+  /** A canvas link's prototypes, read now. When GitHub fails or does not answer in time, the list it last gave. */
+  const destinationPrototypes = async (forRepo: string, mapNumber: number): Promise<Prototype[] | null> => {
+    try {
+      return await withinDeadline(prototypesOf(forRepo, mapNumber, true), destinationReadMs, 'GitHub did not list the prototypes in time.');
+    } catch (error) {
+      const known = prototypesKnown.get(prototypeKey(forRepo, mapNumber));
+      if (known === undefined) throw error;
+      return known.list;
+    }
   };
 
   const find = (snapshot: MapSnapshot, mapNumber: number, ticketNumber: number): { map: WayfinderMap; ticket: MapTicket } | null => {
@@ -650,6 +687,35 @@ export async function startServer({
     // An issue off the map that one of its tickets links to opens and hands off like a ticket too.
     const ticket = map?.tickets.find((candidate) => candidate.number === ticketNumber) ?? map?.outside.find((candidate) => candidate.number === ticketNumber);
     return map && ticket ? { map, ticket } : null;
+  };
+
+  /**
+   * Before a ticket or canvas link opens its map, re-read the repository when the cached map could be
+   * behind GitHub: missing, without the linked ticket, or archived for a reason GitHub can undo. A ticket
+   * added to a finished map leaves the map issue untouched, so only a read shows the map is active again.
+   * A saved snapshot is never trusted for this: the first live read is awaited. A re-read joins no read
+   * that began before the link, and a ticket it still does not find is not re-read for again until some
+   * other read replaces that snapshot. Each wait is bounded; a failed or late read keeps the cached map.
+   */
+  const refreshDestinationMap = async (forRepo: string, mapNumber: number, ticketNumber: number): Promise<void> => {
+    const deadline = <T>(read: Promise<T>): Promise<T> => withinDeadline(read, destinationReadMs, 'GitHub did not answer in time.');
+    const check = `${forRepo}#${String(mapNumber)}#${String(ticketNumber)}`;
+    const lacksTicket = (snapshot: MapSnapshot): boolean => {
+      const map = snapshot.maps.find((candidate) => candidate.number === mapNumber);
+      return map === undefined || (map.ticketsLoaded && !map.tickets.some((ticket) => ticket.number === ticketNumber));
+    };
+    try {
+      const current = repositories.live(forRepo) ?? await deadline(repositories.currentForAction(forRepo));
+      const map = current.maps.find((candidate) => candidate.number === mapNumber);
+      const undoable = map?.settled != null && map.settled.reason !== 'manual';
+      const unseen = lacksTicket(current) && destinationChecks.get(check) !== current.fetchedAt;
+      if (!undoable && !unseen) return;
+      const read = await deadline(repositories.fresh(forRepo));
+      if (lacksTicket(read)) destinationChecks.set(check, read.fetchedAt);
+      else destinationChecks.delete(check);
+    } catch {
+      // Unknown is not a change: the link opens on the map as last read.
+    }
   };
 
   /**
@@ -902,7 +968,10 @@ export async function startServer({
           return;
         }
         let target = destination.kind === 'repo' ? repoPath(destination.repo) : mapPath(destination.repo, destination.mapNumber);
-        if (destination.kind === 'ticket' || destination.kind === 'prototype') target += `?ticket=${destination.ticketNumber}`;
+        if (destination.kind === 'ticket' || destination.kind === 'prototype') {
+          target += `?ticket=${destination.ticketNumber}`;
+          await refreshDestinationMap(destination.repo, destination.mapNumber, destination.ticketNumber);
+        }
         if (link.kind === 'prototype' && destination.kind === 'prototype') {
           if (link.revision) {
             const canvas = await pinnedCanvasRoute(link, destination, readPrototypeFile);
@@ -915,7 +984,7 @@ export async function startServer({
             response.end();
             return;
           }
-          const prototypes = await prototypesOf(destination.repo, destination.mapNumber, true);
+          const prototypes = await destinationPrototypes(destination.repo, destination.mapNumber);
           const prototype = prototypes?.filter(item => item.ticketNumber === destination.ticketNumber && item.canvases?.includes(link.canvas))
             .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))[0];
           if (!prototype) {

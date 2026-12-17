@@ -15,6 +15,8 @@ interface RepositoryEntry {
   refreshInFlight: Promise<MapSnapshot> | null;
   restoreInFlight?: Promise<MapSnapshot | null>;
   restored?: boolean;
+  /** Counts the map lists read live, so a ticket read from before the newest one is not merged into it. */
+  listings?: number;
   choiceRevision?: number;
   settleOverrides?: Map<number, MapSettlement | null>;
   persistedScope?: string | null;
@@ -82,6 +84,28 @@ export class RepositoryStore {
   cached(repo: string): MapSnapshot | null {
     const normalized = normalizeRepo(repo);
     return normalized === null ? null : (this.entries.get(normalized)?.snapshot ?? null);
+  }
+
+  /** The snapshot a live read gave, without reading anything. Null when nothing was read, or only a saved snapshot. */
+  live(repo: string): MapSnapshot | null {
+    const normalized = normalizeRepo(repo);
+    const entry = normalized === null ? undefined : this.entries.get(normalized);
+    return entry === undefined || entry.restored === true ? null : entry.snapshot;
+  }
+
+  /**
+   * A map list read after this call: a read already in flight may have started before the change being
+   * looked for, so it is waited out rather than joined. A read that starts after it is joined.
+   */
+  async fresh(repo: string): Promise<MapSnapshot> {
+    const normalized = normalizeRepo(repo);
+    if (normalized === null) throw new Error(`Invalid repository: ${repo}`);
+    const entry = this.touch(normalized);
+    if (entry.inFlight !== null) await entry.inFlight.catch(() => undefined);
+    this.requireCurrent(normalized, entry);
+    const snapshot = await this.fetchSnapshot(normalized, entry);
+    this.requireCurrent(normalized, entry);
+    return snapshot;
   }
 
   /** Records a settle or unsettle on the cached snapshot. Unsettling a map whose tickets were never read reads them. */
@@ -235,6 +259,7 @@ export class RepositoryStore {
         if (choicesChanged) maps = maps.map((map) => entry.settleOverrides?.has(map.number) ? { ...map, settled: entry.settleOverrides.get(map.number) ?? null } : map);
         const snapshot = { repo, fetchedAt: startedAt, maps, hiddenMaps: hiddenMaps ?? 0, publicMaps: publicMaps ?? [], warnings };
         entry.snapshot = snapshot;
+        entry.listings = (entry.listings ?? 0) + 1;
         entry.finishedWatch = Object.fromEntries(Object.entries(finishedWatch ?? {}).filter(([number]) => !(choicesChanged && entry.settleOverrides?.has(Number(number)))));
         entry.restored = false;
         entry.persistedScope = choicesChanged ? null : persistedScope;
@@ -255,12 +280,15 @@ export class RepositoryStore {
     const unread = snapshot.maps.filter((map) => !map.ticketsLoaded && open.includes(map.number));
     if (unread.length === 0) return snapshot;
     const entry = this.entries.get(repo);
+    const listing = entry?.listings ?? 0;
     const { maps, warnings } = await this.detailer(
       { repo, mapLabel: this.options.mapLabel, typePrefix: this.options.typePrefix },
       unread,
     );
     const read = new Map(maps.map((map) => [map.number, map]));
     if (entry === undefined || this.entries.get(repo) !== entry) throw new Error('Repository cache changed while reading ticket details. Please retry.');
+    // A newer map list may know tickets this read began too early to see: read them against it instead.
+    if ((entry.listings ?? 0) !== listing && entry.snapshot !== null) return this.withTickets(repo, entry.snapshot, open);
     const current = entry.snapshot ?? snapshot;
     const next = {
       ...current,

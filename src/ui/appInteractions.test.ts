@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ModelCatalog, ModelChoice } from '../models.js';
@@ -10,6 +11,10 @@ import { rememberControlFocus } from './controlFocus.js';
 import { effortSelectHtml, findModel, liveChoice, modelSelectHtml, readChoice } from './models.js';
 import { escapeHtml } from './markdown.js';
 import { setTrustedHtml, insertTrustedHtml } from './trustedHtml.js';
+import { prototypeFileUrl } from '../prototypes.js';
+import { archivedMapCardHtml } from './archive.js';
+import { mountCanvasViewer } from './canvasViewer.js';
+import { prototypeTileHtml } from './prototypeTile.js';
 
 const source = readFileSync(new URL('./app.ts', import.meta.url), 'utf8');
 const parsed = ts.createSourceFile('app.ts', source, ts.ScriptTarget.Latest, true);
@@ -468,5 +473,57 @@ describe('table ticket keyboard entry', () => {
     selected = null;
     listener?.({ target: { closest: (selector) => selector === 'a' ? {} : { dataset: { number: '11' } } } });
     expect(selected).toBeNull();
+  });
+});
+
+describe('a canvas destination on an archived map (d)', () => {
+  const SHA = 'c'.repeat(40);
+  const BOARD = 'prototypes/canvas/index.html';
+  const canvasUrl = prototypeFileUrl('octo/one', 'prototype/11-old', BOARD, SHA);
+  const ticket = { number: 11, title: 'Old canvas', type: 'prototype', state: 'done' };
+  const archived = { number: 205, title: 'Map 205', open: true, settled: { reason: 'manual', since: '2026-12-01T00:00:00.000Z' }, ticketsLoaded: true, tickets: [ticket] };
+  const prototype = { branch: 'prototype/11-old', sha: SHA, ticketNumber: 11, mapNumber: 205, url: 'https://github.com/octo/one/tree/prototype/11-old', updatedAt: null, files: [BOARD], openable: [BOARD], canvases: [BOARD], preview: BOARD, verdict: null };
+  let browser: Window | null = null;
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await browser?.happyDOM.close();
+    browser = null;
+  });
+
+  it('selects the linked ticket, shows its tile beside the archive card, and opens the requested canvas', async () => {
+    const location = { pathname: '/repos/octo/one/maps/205' };
+    const context: Record<string, unknown> = {
+      snapshot: null, activeMap: 0, view: 'map', selected: null, inspectorTab: 'brief',
+      initialRouteTicketPending: true, routedTicketNumber: 11, window: { location },
+      parseRepoPagePath, repoPath: () => '/repos/octo/one', navigation: null,
+      notifyNewStalls: vi.fn(), mapEventInbox: { reconcileSnapshot: vi.fn() }, renderSynced: vi.fn(), flushPendingMapEvents: vi.fn(),
+      rememberMapOpen: vi.fn(), render: vi.fn(), currentMap: () => archived,
+      prototypeLoads: new Map([[205, { status: 'ready', list: [prototype] }]]), repoName: () => 'octo/one',
+      prototypeTileHtml, prototypeBranch: () => 'prototype/11-old', escapeHtml,
+    };
+    bindings(context, ['applySnapshot', 'ticketAt', 'ticketPrototypeHtml']);
+    (context['applySnapshot'] as (snapshot: unknown, initial: boolean) => void)({ repo: 'octo/one', maps: [archived], warnings: [], fetchedAt: '' }, true);
+    expect(context['selected']).toBe(11);
+    expect(context['inspectorTab']).toBe('ticket');
+
+    browser = new Window({ url: `http://127.0.0.1:4479/repos/octo/one/maps/205?${new URLSearchParams({ ticket: '11', canvas: canvasUrl })}`, settings: { disableIframePageLoading: true } });
+    for (const name of ['document', 'history', 'location', 'navigator', 'localStorage', 'sessionStorage', 'matchMedia', 'innerWidth', 'innerHeight', 'CSS', 'Node', 'Element', 'HTMLElement', 'HTMLIFrameElement', 'HTMLImageElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLButtonElement', 'HTMLSelectElement', 'HTMLAnchorElement', 'SVGElement', 'Event', 'CustomEvent', 'MouseEvent', 'KeyboardEvent', 'MutationObserver', 'requestAnimationFrame', 'cancelAnimationFrame'] as const) {
+      vi.stubGlobal(name, browser[name]);
+    }
+    vi.stubGlobal('window', browser);
+    const app = document.createElement('div');
+    app.id = 'app';
+    app.classList.add('has-archive-card');
+    setTrustedHtml(app, `<aside class="archive-card">${archivedMapCardHtml(archived as never, { busy: false, error: null, restored: false, autoMap: false, backHref: '/repos/octo/one/archived', backLabel: 'Archived maps', activeHref: '/repos/octo/one' })}</aside><div id="ticket-proto"></div>`);
+    document.body.append(app);
+    const viewer = mountCanvasViewer(app);
+    expect(viewer.isOpen()).toBe(false);
+    // The ticket's prototype section lands once its prototypes are read, as `renderTicketPrototype` puts it in.
+    setTrustedHtml(app.querySelector<HTMLElement>('#ticket-proto')!, (context['ticketPrototypeHtml'] as (map: unknown, ticket: unknown) => string)(archived, ticket));
+    await Promise.resolve();
+    expect(app.querySelector(`[data-canvas-url="${canvasUrl}"]`)).not.toBeNull();
+    expect(viewer.isOpen()).toBe(true);
+    expect(app.querySelector('#map-archive-head')?.textContent).toContain('Archived');
   });
 });
