@@ -3,6 +3,7 @@ const FB = 'variants/feedback.html';
 const DESK = { width: 1280, height: 800, boardWidth: 560 };
 const SMALL = { width: 1280, height: 800, boardWidth: 380 };
 const R2 = 'variants/round2.html';
+const R3 = 'variants/round3.html';
 
 window.CANVAS = {
   title: 'Sidebar Prototypes section',
@@ -94,6 +95,8 @@ window.CANVAS = {
             pros: ['Three cards are fully visible at 1280×800, against two for option 1, and each poster is still taller than round 1’s tiles (a taller card with no text block under the picture).', 'Search is the most prominent control, and every filter is visible and one click to change, including repository.', 'Chips name what is applied, so a filtered view is easy to read and undo.'],
             cons: ['At this window width each card is only slightly wider than round 1’s tile; the gain is height, not width.', 'The text band covers the bottom of the poster.', 'Two rows of controls push the cards down further than option 1’s toolbar.'],
             basedOn: ['A', 'B', 'C'],
+            disposition: 'combine',
+            feedback: 'Element “search field”: “i like this large search bar.” Element “chip rows”: “This could get messy quickly if there are a lot of different repos so remove the repo filter. Also the t3 only or github seems unessacry to filter by tracking is fine though.”',
           } },
         { id: 'R2-3', name: 'Big rows, newest first, one toolbar', src: `${R2}?o=3`, ...DESK,
           note: {
@@ -101,6 +104,8 @@ window.CANVAS = {
             pros: ['Keeps the table’s order and side-by-side facts the owner did not mind, with a poster seven times as wide as round 1’s 48px table thumbnail.', 'Newest first answers “what was I working on” without scanning groups.', 'The labelled “Notes go to” fact makes the destination the clearest of the three.'],
             cons: ['Only two rows are fully visible at 1280×800.', 'Repository is a line of text per row rather than a group heading, so same-repository prototypes are not together.', 'Much of each row is white space when the facts are short.'],
             basedOn: ['A', 'B', 'C'],
+            disposition: 'combine',
+            feedback: 'Whole option: “I like the big rows however I still would like the option to group by repo, or by latest.”',
           } },
       ],
     }, {
@@ -134,6 +139,65 @@ window.CANVAS = {
       items: [{
         id: 'review-r2', kind: 'note', name: 'Design review',
         text: 'Round 2. Sources: round 1 of this canvas (sidebar.js, sidebar.css, data.js), whose shell copies src/ui/navigation.ts; src/ui/styles.css (segmented, seg, badge, input, proto-tile, proto-thumb, proto-open, tree-label, nav-tree-count, sheet, wf-head, empty); the owner’s notes on #392. round2.html loads the real styles.css and round 1’s sidebar.css; round2.css adds only p392r-* pieces. Browser checks, installed Chrome through playwright-core against tools/serve.mjs (sandbox CSP), 1280×800, all three options in light and dark, 314 scripted assertions passing with no page errors: 6 cards with three ◉ #N and three ⚡ T3 only tags; no horizontal overflow loaded, empty, loading, failed or folded; / focuses search with a computed 2px solid ring; typing with real key presses filters as you type and keeps focus (418, #405 → 1; field → 2; wayfinder → 3; “kestrel api” → 1; “t3 code” → 3), the count reads “3 of 6 prototypes”; zzz shows the no-results message; Escape clears the search; the Where notes go filter works with Enter and Space, keeps focus with a visible ring, and combines with search; a card title link shows a focus ring; the Prototypes heading (click and Enter) opens every prototype; a repository link in the tree opens the gallery filtered to it and is marked current; option 2’s repository chips and options 1 and 3’s scope chip change or clear that filter; the arrow beside a repository still folds its rows by keyboard and keeps focus; prototype pages for issue #418 and for a no-issue prototype show the right tag and Notes go to text; breadcrumbs return to the repository and full gallery; Empty hides search, Loading disables search, filters and chips and shows placeholders, Failed shows an alert, Try again goes Loading then Loaded; Folded shows the rail, the beaker opens the flyout with focus on All prototypes, Escape closes it and returns focus, and its repository link opens the filtered gallery. Present view of R2-1, R2-2 and R2-3 captured at 1280×800 and inspected by eye, with the board, option 1 no results, option 2 loading and dark, option 3 dark filtered, and the folded flyout. Text contrast computed against composited backgrounds: lowest 4.92:1 light (result count, chip group labels), 6.04:1 dark. Findings: the shipped .seg label (text-muted on wash) measures 4.43:1 in light; fixed in this canvas by giving the Where notes go labels text-secondary, and implementation needs the same; Fixed in this pass: option 2’s chips stayed clickable while loading, now disabled; the folded flyout repeated each repository name, now one link per repository. Option 2’s text band covers the foot of each poster. Not checked: screen reader output and the timing of the debounced result announcements, placeholder text contrast, non-text contrast of chip and tag borders, reduced-motion beyond the CSS rule, narrow and phone widths (the CSS has breakpoints but they were not exercised), Wayfinder’s own canvas viewer, the installed desktop app, real GitHub branch listing, how many prototypes a real account has, and search performance with real data. No option is picked.',
+      }],
+    }],
+  }, {
+    id: 'sidebar-section-round-3',
+    title: 'Sidebar section · search and group by',
+    round: 3,
+    question: 'Big rows under a large search field, grouped by Repository or Latest: where should the Group by control sit?',
+    sections: [{
+      title: 'Two placements of Group by',
+      note: 'From the round 2 notes: R2-2’s large full-width search field (title, repository and issue number, as you type; / jumps to it, Escape clears it) and R2-3’s big rows, each keeping its where-notes-go tag (◉ #N or ⚡ T3 only). No filter chips: no repository filter and no “Where notes go” filter. The sidebar Prototypes tree is round 2’s: its heading opens every prototype, and a repository in it opens the gallery for that repository, now the only way to narrow by repository (the heading link or the breadcrumb goes back to all). A Group by choice of Repository (rows under repository headings, newest first in each) or Latest (one list, newest first); the choice stays while the page is open, through searching and opening a prototype. The two options differ only in that control. Each frame has a dashed strip to switch Loaded, Empty, Loading and Failed, and the sidebar Open or Folded. Not picked.',
+      items: [
+        { id: 'R3-1', name: 'Group by beside the count (segmented)', src: `${R3}?o=1&group=repo`, ...DESK,
+          note: {
+            idea: 'A segmented “Group by: Repository | Latest” control at the right of the line under the search field, opposite the result count. Both choices are always visible; one click or Enter/Space switches. Shown grouped by repository.',
+            pros: ['Both groupings are on screen, so the current one and the alternative are clear without opening anything.', 'One click to switch, and the same segmented control the app already uses (Where notes go in round 2, the map views).', 'The search field keeps the full width the owner liked.'],
+            cons: ['Adds a second line of controls above the rows, so the first row starts about 40px lower than with a menu.', 'A third grouping later (by issue, by age band) makes the control wider; past three it should become a menu.', 'The count and the control share a line that wraps in a narrow window.'],
+            basedOn: ['R2-2', 'R2-3'],
+          } },
+        { id: 'R3-2', name: 'Group by menu beside search (compact)', src: `${R3}?o=2&group=latest`, ...DESK,
+          note: {
+            idea: 'A compact “Group by: Latest ▾” button at the right end of the search row opens a two-item menu (Repository, Latest, the current one checked). Under the field only the count and the order (“newest first”) are shown. Shown grouped by latest.',
+            pros: ['One row of controls: the rows start higher, and the search field and the grouping read together.', 'Room for more groupings later without changing the layout.', 'The button always names the current grouping.'],
+            cons: ['The other choice is hidden until the menu opens; switching takes two clicks (or Enter, arrow, Enter).', 'The search field gives up about 190px of width to the button.', 'A menu is more to build and test than a segmented control (arrow keys, Escape, focus return, closing on Tab).'],
+            basedOn: ['R2-2', 'R2-3'],
+          } },
+      ],
+    }, {
+      title: 'The other grouping, searching and scoping',
+      note: 'The same fixtures at the same moments in both options. Every frame is live: type in the search field or change Group by.',
+      items: [
+        { id: 'R3-1-latest', name: '1 · grouped by latest', src: `${R3}?o=1&group=latest`, ...SMALL,
+          note: { idea: 'Option 1 with Latest on: one list of six rows, newest first, with each row’s repository on its second line.', pros: ['Answers “what was I working on” at a glance.'], cons: ['Same-repository prototypes are apart.'], basedOn: ['R2-3'] } },
+        { id: 'R3-2-repo', name: '2 · grouped by repository, menu open', src: `${R3}?o=2&group=repo&menu=1`, ...SMALL,
+          note: { idea: 'Option 2 with its menu open and Repository checked: rows under wayfinder-map, field-notes and kestrel-api headings.', pros: ['The menu shows both choices and which is on.'], cons: ['The open menu covers the top of the first group.'], basedOn: ['R2-2', 'R2-3'] } },
+        { id: 'R3-1-search', name: '1 · searching “field”, by repository', src: `${R3}?o=1&group=repo&q=field`, ...SMALL,
+          note: { idea: 'Option 1 after typing field: only the field-notes group is left, with its two rows; the count reads “2 of 6 prototypes”.', pros: ['Groups with no match disappear, so the result stays compact.'], cons: ['A single group heading over two rows.'], basedOn: ['R2-2'] } },
+        { id: 'R3-2-scope', name: '2 · wayfinder-map from the sidebar', src: `${R3}?o=2&group=latest&repo=RAbdelrhman%2Fwayfinder-map`, ...SMALL,
+          note: { idea: 'Option 2 after clicking wayfinder-map in the sidebar tree: the heading and breadcrumb name the repository, the tree row is marked current, and “Show every repository” goes back. No chip.', pros: ['Repository narrowing lives only in the tree, as asked.'], cons: ['Nothing next to the search field says the gallery is narrowed; the heading and breadcrumb carry it.'], basedOn: ['R2-2', 'R2-3'] } },
+        { id: 'R3-2-none', name: '2 · no search results', src: `${R3}?o=2&q=zzz`, ...SMALL,
+          note: { idea: 'No prototype matches: the message names the search and offers Clear search (and Search every repository when narrowed).', pros: ['One-click recovery.'], cons: ['Group by stays on screen with nothing to group.'], basedOn: ['R2-2'] } },
+      ],
+    }, {
+      title: 'States and the folded rail',
+      note: 'One state per option here; both options have Empty, Loading, Failed and Folded in their strip.',
+      items: [
+        { id: 'R3-1-loading', name: '1 · loading', src: `${R3}?o=1&state=loading`, ...SMALL,
+          note: { idea: 'Option 1 while prototype branches load: search and Group by shown but disabled, placeholder rows hold the list.', pros: ['No jump when the rows arrive.'], cons: ['Controls that cannot be used yet.'], basedOn: ['R2-2', 'R2-3'] } },
+        { id: 'R3-2-empty', name: '2 · no prototypes yet', src: `${R3}?o=2&state=empty`, ...SMALL,
+          note: { idea: 'Option 2 with no standalone prototypes: no search or Group by; the tree and the page say how prototypes appear.', pros: ['Nothing to search is not offered.'], cons: ['The heading still opens an empty page.'], basedOn: ['R2-3'] } },
+        { id: 'R3-2-error', name: '2 · failed', src: `${R3}?o=2&state=error`, ...SMALL,
+          note: { idea: 'Option 2 when listing branches fails: Retry in the tree, Try again on the page; map prototypes are unaffected.', pros: ['Failure stays in this section.'], cons: ['Two Retry controls for one request.'], basedOn: ['R2-2', 'R2-3'] } },
+        { id: 'R3-1-folded', name: '1 · folded, flyout open', src: `${R3}?o=1&group=repo&side=folded&fly=1`, ...SMALL,
+          note: { idea: 'Folded, as in round 2: the beaker button opens a flyout with All prototypes, then per repository a link to its gallery and its prototypes. Same in both options.', pros: ['Gallery and every prototype stay reachable folded.'], cons: ['The flyout scrolls with many prototypes.'], basedOn: ['R2-2', 'R2-3'] } },
+      ],
+    }, {
+      title: 'Review',
+      items: [{
+        id: 'review-r3', kind: 'note', name: 'Design review',
+        text: 'Round 3. Sources: rounds 1 and 2 of this canvas (sidebar.js, sidebar.css, round2.js, round2.css, data.js), whose shell copies src/ui/navigation.ts; src/ui/styles.css (segmented, seg, menu, menu-item, nav-popover, sheet, wf-head, proto-thumb, empty); the owner’s round 2 notes on #392. round3.html loads the real styles.css, sidebar.css and round2.css; round3.css adds only p392r3-* pieces, and round3.js reuses round 2’s sidebar and shell code unchanged. Browser checks, installed Chrome through playwright-core against tools/serve.mjs (sandbox CSP), 1280×800, both options in light and dark, 226 scripted assertions passing with no page errors: 6 rows newest first with three ◉ #N and three ⚡ T3 only tags; no filter chips, Where notes go control or repository chips on the page; no horizontal overflow loaded, grouped, empty, loading, failed or folded. Group by: option 1’s segmented control switches with Enter and Space, keeps focus with a computed 2px solid ring and sets aria-pressed; option 2’s menu opens with Enter (focus on the checked item) or ArrowDown, arrows move between items, Escape closes without changing the grouping and returns focus to the button, Enter selects, closes and returns focus, and an outside click or Tab closes it. Repository shows three groups with counts, newest first inside each. Search with real key presses: / focuses it, typing keeps focus and filters (field → 2 rows in one group, “2 of 6 prototypes”; 418, #405 → 1; wayfinder → 3; “kestrel api” → 1; “t3 code” → 3), zzz shows the no-results message and Clear search returns focus to the field, Escape clears. The grouping stays after searching, opening a prototype and returning by the breadcrumb, and through Loading, Empty, Failed and Try again. Sidebar: a repository in the tree opens its gallery, marked current, with “Show every repository” back; the Prototypes heading (Enter) opens everything; a no-issue and an issue (#418) prototype page show the right tag. Loading disables search and Group by and shows placeholder rows; Empty hides them; Failed shows an alert and Try again goes Loading then Loaded. Folded: the beaker opens the flyout with focus on All prototypes and Escape returns focus. Present view of R3-1 (grouped by repository) and R3-2 (latest) captured at 1280×800 and inspected by eye in light, with option 1 grouped and option 2’s open menu in dark, loading, folded and the board. Text contrast computed against composited backgrounds: lowest 4.92:1 light (result count, order text), 6.04:1 dark; Group by labels 6.50:1 light, 9.59:1 dark. Findings: option 2’s open menu covers the top of the first row; the scope from the sidebar is shown by the heading and breadcrumb only, not beside the search. Not checked: screen reader output (menu and radio announcements, debounced result count), placeholder text contrast, non-text contrast of borders, reduced motion, narrow and phone widths (breakpoints exist but were not exercised), Wayfinder’s own canvas viewer, the installed desktop app, real GitHub branch listing, and search or grouping with many repositories or real data. No option is picked.',
       }],
     }],
   }, {
