@@ -649,6 +649,18 @@ describe('E from #314: the confirmation after posting (#322)', () => {
     await vi.waitFor(() => expect(view.$('.cf-bar b')!.textContent).toBe('Posted to GitHub · #42 · sent to T3 Code'));
   });
 
+  it('reports a refused copy and keeps the Copy button offered', async () => {
+    // The desktop app once denied the clipboard permission, so writeText rejected on every click.
+    const writeText = vi.fn(async (_text: string) => { throw new DOMException('Write permission denied.', 'NotAllowedError'); });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const view = reviewed({}, [async () => ({ url: COMMENT, handOffId: null })]);
+    await postAndWait(view);
+    view.click('[data-fb-act="bar-copy"]');
+    await vi.waitFor(() => expect(view.$('.cf-live')!.textContent).toBe('Could not copy. Select the message and copy it yourself.'));
+    expect(writeText).toHaveBeenCalledWith(MESSAGE);
+    expect(view.$('[data-fb-act="bar-copy"]')!.textContent).toBe('Copy message for T3 Code');
+  });
+
   it('says why when T3 Code refuses the message', async () => {
     const view = reviewed({}, [posted, failure('T3 Code no longer has this thread', 'failed')]);
     await postAndWait(view);

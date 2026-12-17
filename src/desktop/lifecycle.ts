@@ -41,6 +41,20 @@ export function isAppPageUrl(target: string, expectedOrigin: string | null): boo
   return ['/', '/new-map', '/settings'].includes(pathname) || parseRepoPagePath(pathname) !== null || parseObjectWebPath(pathname + search) !== null;
 }
 
+/**
+ * The one permission the window grants. A Copy button's `navigator.clipboard.writeText` asks for
+ * 'clipboard-sanitized-write', so denying every request left each in-page copy silently failing.
+ * Only an app page in the top-level frame on the app's own origin gets it. Prototype frames run at
+ * an opaque origin from `/proto/` files, which are never app pages, and clipboard read stays denied.
+ */
+export function allowsPermissionRequest(
+  permission: string,
+  details: { isMainFrame: boolean; requestingUrl: string },
+  appOrigin: string | null,
+): boolean {
+  return permission === 'clipboard-sanitized-write' && details.isMainFrame && isAppPageUrl(details.requestingUrl, appOrigin);
+}
+
 export function isSafeExternalUrl(target: string): boolean {
   return isOpenableLink(target);
 }
