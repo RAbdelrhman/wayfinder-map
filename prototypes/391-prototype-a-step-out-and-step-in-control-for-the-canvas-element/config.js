@@ -4,6 +4,7 @@ const TRY = 'The picker shown is a mock inside the page, so try it in Present vi
 
 window.CANVAS = {
   title: 'Select element: stepping to the parent',
+  ticket: 391,
   question:
     'Select element now picks the exact part clicked (a title, an icon, a paragraph). Should there be a way to step out to the row, card or list around it, and back in, and which one?',
   sampleState:
