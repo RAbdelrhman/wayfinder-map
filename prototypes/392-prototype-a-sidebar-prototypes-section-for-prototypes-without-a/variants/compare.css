@@ -1,0 +1,51 @@
+/* Only the comparison layout is new. The toolbar, panel, note, and receipts reuse Wayfinder and F1/F2. */
+body.comparison { overflow: auto; background: var(--plane); }
+.comparison [hidden] { display: none !important; }
+.comparison main { max-width: 960px; margin: 0 auto; padding: clamp(18px, 4vw, 40px); }
+.comparison .intro { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; }
+.comparison h1 { font-size: clamp(20px, 2.6vw, 25px); line-height: 1.25; letter-spacing: -.025em; margin: 0; }
+.comparison .intro p, .pair > section > p { color: var(--text-secondary); margin: 6px 0 0; font-size: 13.5px; line-height: 1.45; }
+.example { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
+.example .input { width: auto; padding: 7px 10px; font: inherit; color: var(--text-primary); }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(16px, 3vw, 30px); margin-top: 25px; }
+.pair > section { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; min-width: 0; }
+.pair > section > h2 { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -.015em; }
+.pair h2 > span { font: 650 12px/1.5 ui-monospace, Consolas, monospace; background: color-mix(in srgb, var(--accent-fill) 11%, var(--surface-1)); color: color-mix(in srgb, var(--accent-text) 75%, var(--text-primary)); padding: 2px 7px; border-radius: 6px; }
+.sample { margin-top: 14px; display: flex; flex-direction: column; min-width: 0; height: clamp(398px, 64vh, 495px); overflow: hidden; background: var(--surface-1); border: 1px solid var(--hairline); border-radius: 12px; box-shadow: 0 2px 5px #10152608; }
+.sample .vw-bar { justify-content: flex-end; height: auto; min-height: 54px; gap: 8px; flex-wrap: wrap; padding: 10px 12px; }
+.sample .cf-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.sample .flip { display: inline-flex; transform: scaleX(-1); }
+.sample .cf-panel { flex: 1; border: none; }
+.sample .cf-panel-head h3 { margin: 0; font-size: 15px; }
+.sample .cf-group h4 { margin: 0; font-size: 12px; letter-spacing: .02em; text-transform: uppercase; font-weight: 650; color: var(--text-secondary); }
+.sample .cf-row { grid-template-columns: 22px minmax(0, 1fr); margin-inline: 0; padding-inline: 0; }
+.sample .cf-row textarea.input { min-height: 64px; line-height: 1.45; }
+.sample .cf-gh-body p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sample .cf-bar-t { overflow-wrap: anywhere; }
+.sample [data-icon] { display: inline-flex; }
+.sample .cf-ok[data-icon] { display: grid; }
+.sample .cf-panel-body { align-content: start; }
+.sample:has(.cf-panel[hidden]) { background: radial-gradient(var(--hairline) .8px, transparent 1px) 0 0 / 16px 16px, var(--plane); }
+.sample:has(.cf-panel[hidden]) .vw-bar { background: var(--surface-1); }
+.comparison textarea:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+@media (max-width: 825px) {
+  .comparison main { padding: 18px; }
+  .sample .cf-toggle { font-size: 0; gap: 3px; }
+  .sample .cf-toggle .i { width: 16px; height: 16px; }
+  .sample .vw-bar { padding-inline: 8px; gap: 4px; }
+  .sample .cf-chip { white-space: normal; }
+}
+@media (max-width: 670px) {
+  .pair { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+  .pair > section { display: block; }
+  .sample { height: auto; min-height: 300px; }
+  .sample .cf-panel-body { overflow: visible; }
+  .sample .cf-toggle { font-size: 13px; gap: 6px; }
+  .sample .cf-panel-foot { flex-wrap: wrap; }
+}
+@media (max-width: 420px) {
+  .sample .cf-toggle { font-size: 0; gap: 3px; }
+  .comparison main { padding: 14px; }
+  .sample .vw-bar { padding-inline: 6px; }
+  .sample .cf-chip { max-width: calc(100% - 78px); text-wrap: balance; }
+}

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>When to show the feedback destination · #392</title>
+  <link rel="stylesheet" href="../../../src/ui/styles.css">
+  <link rel="stylesheet" href="feedback.css">
+  <link rel="stylesheet" href="compare.css">
+</head>
+<body class="viz-root p392 comparison">
+  <main>
+    <header class="intro">
+      <div>
+        <h1>When should you see where notes go?</h1>
+        <p>Try either panel. Both change together. Nothing is sent.</p>
+      </div>
+      <label class="example">Example
+        <select id="example" class="input">
+          <option value="t3">No linked issue</option>
+          <option value="gh">Linked issue #418</option>
+        </select>
+      </label>
+    </header>
+    <div class="pair">
+      <section aria-labelledby="first" id="F1">
+        <h2 id="first"><span>F1</span> At review</h2>
+        <p>The destination appears when you press Review.</p>
+      </section>
+      <section aria-labelledby="second" id="F2">
+        <h2 id="second"><span>F2</span> While writing</h2>
+        <p>The toolbar and panel show it from the start.</p>
+      </section>
+    </div>
+    <div role="status" class="p392-sr" id="announcement"></div>
+  </main>
+  <template id="preview">
+    <div class="sample">
+      <div class="vw-bar is-a">
+        <span class="cf-chip p392-to"><span data-icon="bolt"></span><span data-copy="chip"></span></span>
+        <button type="button" class="ghost cf-toggle is-on" data-action="panel" aria-expanded="true">
+          <span class="flip" data-icon="panel"></span>Feedback<span class="badge cf-badge">1</span>
+        </button>
+      </div>
+      <div class="cf-bar" hidden>
+        <span class="cf-ok" data-icon="check"></span>
+        <div class="cf-bar-t"><b data-copy="receipt"></b><span data-copy="detail"></span></div>
+      </div>
+      <div class="cf-panel">
+        <header class="cf-panel-head">
+          <h3 data-copy="title"></h3>
+          <span class="topbar-spacer"></span>
+          <button type="button" class="iconbtn" data-action="close" aria-label="Close feedback"><span data-icon="close"></span></button>
+        </header>
+        <div class="cf-panel-body">
+          <section class="p392-where">
+            <span class="p392-where-ic"><span data-icon="bolt"></span></span>
+            <div class="p392-where-t"><span class="p392-k" data-copy="when"></span><b data-copy="to"></b><span data-copy="detail"></span></div>
+          </section>
+          <section class="cf-group" data-edit>
+            <h4>Inspector <span class="cf-tag">Showing</span></h4>
+            <div class="cf-row">
+              <span class="cf-mk is-pin" aria-hidden="true">1</span>
+              <label class="cf-row-main"><span class="cf-row-kind">Pin 1 · Assignee</span>
+                <textarea class="input" rows="2" maxlength="500" placeholder="What should change?"></textarea>
+              </label>
+            </div>
+          </section>
+          <p class="cf-muted" data-copy="review" hidden></p>
+          <article class="cf-gh" hidden>
+            <header class="cf-gh-head"><span data-copy="preview"></span></header>
+            <div class="cf-gh-body"><b>Pin 1 · Assignee</b><p data-copy="note"></p></div>
+          </article>
+        </div>
+        <footer class="cf-panel-foot">
+          <button type="button" class="ghost" data-action="edit" hidden>Edit</button>
+          <span class="topbar-spacer"></span>
+          <button type="button" class="primary" data-action="advance">Review</button>
+        </footer>
+      </div>
+    </div>
+  </template>
+  <script src="../../canvas/kit/kit.js"></script>
+  <script src="data.js"></script>
+  <script src="compare.js"></script>
+</body>
+</html>
