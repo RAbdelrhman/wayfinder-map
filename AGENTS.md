@@ -15,6 +15,12 @@
 - Include the GitHub issue URL as a fallback. HTTPS destinations use verified mobile app associations or the desktop browser's Open in Wayfinder page. Native `wayfinder://` destinations remain supported, but do not use them as the primary link in stock T3. State whether proof came from browser or native device; a destination link is not proof the installed app supports it.
 - When the Wayfinder canvas MCP server is configured, discover and use its `open_canvas` tool for an interactive canvas inside the conversation with saved feedback. Keep the exact HTTPS destination and GitHub fallback alongside it. Do not substitute an individual screen, a floating browser, or an `html_render` copy when persisted Wayfinder feedback is required. If the integration is unavailable, state that limitation rather than advertising a disconnected embed as the complete viewer.
 
+## Tickets created outside a hand-off
+
+- After creating a GitHub issue for this repo from a T3 Code thread, link it to that thread with T3's issue-link tool (`link_issue`). Wayfinder finds the thread for canvas notes through that link: "Send to T3 Code" appears only for a ticket Wayfinder handed off or one linked to exactly one thread.
+- Link each issue from one thread, the one that should receive its notes. A delegated child leaves the link to its parent.
+- Read a prototype ticket's comments (`gh api repos/OWNER/REPO/issues/N/comments`) before answering about its canvas. Notes posted from the viewer land there even when nothing reaches the thread.
+
 ## Subagent effort
 
 - Use medium effort for subagents and delegated tasks by default. Never use effort above medium without asking Ramon and receiving explicit approval for that task. Set the effort explicitly in the tool options; do not inherit a higher effort.

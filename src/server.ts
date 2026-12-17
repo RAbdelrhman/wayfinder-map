@@ -120,7 +120,7 @@ export const PAGE_CSP =
 
 export type ServerT3 =
   Pick<T3HandOff, 'models' | 'steps' | 'projects'> &
-  Partial<Pick<T3HandOff, 'focus' | 'sendToThread' | 'readPhoneThread'>> &
+  Partial<Pick<T3HandOff, 'focus' | 'sendToThread' | 'linkedThread' | 'readPhoneThread'>> &
   Partial<Pick<T3HandOff, 'readHandOffSnapshot' | 'subscribeShell'>> & {
     close?: () => void;
     /** Finds the running T3 Code. Tests pass a fixed one so they never read this machine's T3 Code. */
@@ -180,6 +180,8 @@ export interface ServeOptions {
   autoMapBatchMs?: number;
   /** How often Start next looks for a free slot and a usage-limit error. Tests shorten it. */
   startNextIntervalMs?: number;
+  /** How long posting canvas notes waits on T3 Code for the thread an issue is linked to. Tests shorten it. */
+  linkedThreadDeadlineMs?: number;
   /** How long a ticket or canvas link waits on GitHub before opening from what is already known. Tests shorten it. */
   destinationReadMs?: number;
   /** Replaces the headless CLI that rates a ticket with a model (#166) in tests. */
@@ -326,6 +328,7 @@ export async function startServer({
   autoMapStore,
   autoMapBatchMs,
   startNextIntervalMs,
+  linkedThreadDeadlineMs = 2_000,
   destinationReadMs = DESTINATION_READ_MS,
   ratingRunner,
   codexLimits,
@@ -394,6 +397,38 @@ export async function startServer({
 
     writeJson(response, status, body);
   };
+  /** T3 Code could not be read or did not take the message: say whether it is simply not running. */
+  const t3Unavailable = (response: ServerResponse, error: unknown): void => {
+    const message = (error as Error).message;
+    json(response, 503, { error: message, reason: /not running/i.test(message) ? 'not-running' : 'failed' });
+  };
+  /**
+   * Canvas-note links sent into T3 Code threads, keyed by thread and comment link, so a retry after a lost
+   * response sends nothing twice. In flight, then kept once sent; a failure is forgotten so Try again sends.
+   * The key also fixes the T3 Code command id, so a dispatch T3 Code took before its answer was lost is not taken again.
+   */
+  const canvasSends = new Map<string, Promise<void>>();
+  /** The thread each comment link was sent to when no hand-off tracks the ticket, keyed by ticket and link, for Open T3 Code thread. */
+  const linkedSends = new Map<string, string>();
+  /** The one thread with the issue linked in T3 Code, or null when there is none, several, or T3 Code is slow to say. Throws when T3 Code fails. */
+  const linkedThreadWithin = async (repo: string, ticketNumber: number): Promise<string | null> => {
+    if (t3.linkedThread === undefined) return null;
+    let timer: NodeJS.Timeout | undefined;
+    return Promise.race([
+      t3.linkedThread(repo, ticketNumber),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), linkedThreadDeadlineMs); }),
+    ]).finally(() => clearTimeout(timer));
+  };
+  const remember = <V>(map: Map<string, V>, key: string, value: V): void => {
+    map.delete(key);
+    map.set(key, value);
+    // Keep the newest few hundred; a send the server forgot only means a retry sends again.
+    for (const oldest of map.keys()) {
+      if (map.size <= 200) break;
+      map.delete(oldest);
+    }
+  };
+  const ticketKey = (repo: string, ticketNumber: number): string => `${repo.toLowerCase()}#${String(ticketNumber)}`;
   let lastAccount: HomeAccount | null = null;
   let accountRead: Promise<HomeAccount> | null = null;
   let accountAt = 0;
@@ -1470,9 +1505,15 @@ export async function startServer({
             return;
           }
           const posted = await postIssueComment(requestedRepo, ticketNumber, body.body);
-          // The ticket's tracked thread, if any, so the viewer offers Send to T3 Code (#322).
-          const thread = await handOffTracker.ticketThread(requestedRepo, ticketNumber).catch(() => undefined);
-          json(response, 200, { ...posted, handOffId: thread?.id ?? null });
+          // The ticket's tracked thread, if any, so the viewer offers Send to T3 Code (#322). Otherwise the
+          // one T3 Code thread with this issue linked; a failed or ambiguous lookup keeps the copy fallback.
+          // A store that could not be read is no evidence of "no hand-off", so it offers no linked thread either.
+          const thread = await handOffTracker.ticketThread(requestedRepo, ticketNumber).then((found) => ({ found }), () => null);
+          // The comment is already on GitHub, so a failed or slow lookup is the copy fallback.
+          const linked = thread !== null && thread.found === undefined
+            ? await linkedThreadWithin(requestedRepo, ticketNumber).catch(() => null)
+            : null;
+          json(response, 200, { ...posted, handOffId: thread?.found?.id ?? null, linkedThread: linked !== null });
         } catch (error) {
           json(response, 502, { error: ghProblem(error) });
         }
@@ -1487,17 +1528,54 @@ export async function startServer({
           json(response, 400, { error: 'Name the ticket and the link to its canvas-notes comment.' });
           return;
         }
-        const thread = await handOffTracker.ticketThread(requestedRepo, ticketNumber);
-        if (thread?.threadId == null || t3.sendToThread === undefined) {
-          json(response, 404, { error: 'Wayfinder doesn’t know this ticket’s thread.', reason: 'no-thread' });
+        try {
+          // The tracked thread first, then the one thread with this issue linked in T3 Code.
+          const tracked = await handOffTracker.ticketThread(requestedRepo, ticketNumber);
+          const handOffId = tracked?.threadId == null ? null : tracked.id;
+          const threadId = tracked?.threadId ?? await linkedThreadWithin(requestedRepo, ticketNumber);
+          if (threadId === null || t3.sendToThread === undefined) {
+            json(response, 404, { error: 'Wayfinder doesn’t know this ticket’s thread.', reason: 'no-thread' });
+            return;
+          }
+          const sendToThread = t3.sendToThread;
+          const key = `${threadId}\n${body.url}`;
+          let sent = canvasSends.get(key);
+          if (sent === undefined) {
+            sent = sendToThread(threadId, canvasNotesThreadMessage(ticketNumber, body.url), key);
+            remember(canvasSends, key, sent);
+            sent.catch(() => {
+              if (canvasSends.get(key) === sent) canvasSends.delete(key);
+            });
+          }
+          await sent;
+          if (handOffId === null) remember(linkedSends, `${ticketKey(requestedRepo, ticketNumber)}\n${body.url}`, threadId);
+          json(response, 200, { sent: true, handOffId });
+        } catch (error) {
+          t3Unavailable(response, error);
+        }
+        return;
+      }
+
+      // Open T3 Code thread, after a send to a thread found by its linked issue rather than a hand-off.
+      if (requestedRepo !== null && scoped?.action === 'canvas-thread-open' && request.method === 'POST') {
+        const body = (await readBody(request)) as { ticket?: unknown; url?: unknown };
+        const ticketNumber = Number(body.ticket);
+        if (!Number.isSafeInteger(ticketNumber) || ticketNumber <= 0 || !isTicketCommentUrl(requestedRepo, ticketNumber, body.url)) {
+          json(response, 400, { error: 'Name the ticket and the link to its canvas-notes comment.' });
           return;
         }
         try {
-          await t3.sendToThread(thread.threadId, canvasNotesThreadMessage(ticketNumber, body.url));
-          json(response, 200, { sent: true, handOffId: thread.id });
+          // The thread this server sent that comment's link to, never one found again: the issue may be linked elsewhere since.
+          const threadId = linkedSends.get(`${ticketKey(requestedRepo, ticketNumber)}\n${body.url}`);
+          if (threadId === undefined || t3.focus === undefined) {
+            json(response, 404, { error: 'Wayfinder hasn’t sent this ticket’s notes to a T3 Code thread.', reason: 'no-thread' });
+            return;
+          }
+          // The running server's own thread, so its environment is the running one.
+          await t3.focus({ environmentId: null, threadId });
+          json(response, 200, { opened: true });
         } catch (error) {
-          const message = (error as Error).message;
-          json(response, 503, { error: message, reason: /not running/i.test(message) ? 'not-running' : 'failed' });
+          t3Unavailable(response, error);
         }
         return;
       }
@@ -1906,7 +1984,7 @@ export async function startServer({
 }
 
 function parseScopedApiPath(path: string): { repo: string; action: ScopedApiAction } | null {
-  const match = /^\/api(\/repos\/[^/]+\/[^/]+)\/(snapshot|hand-off|new-map|prototypes|ticket|workspace|clone|icon|events|settle|follow|start-next|auto-rate|canvas-notes|canvas-thread|prototype-head)$/.exec(path);
+  const match = /^\/api(\/repos\/[^/]+\/[^/]+)\/(snapshot|hand-off|new-map|prototypes|ticket|workspace|clone|icon|events|settle|follow|start-next|auto-rate|canvas-notes|canvas-thread|canvas-thread-open|prototype-head)$/.exec(path);
   if (match?.[1] === undefined || match[2] === undefined) return null;
   const route = parseRepoPagePath(match[1]);
   if (route === null || route.mapNumber !== null) return null;

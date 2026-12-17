@@ -27,7 +27,7 @@ export interface InlineCanvasSession {
 /** A trusted MCP-side adapter. The sandbox never receives gh credentials or a general HTTP proxy. */
 export class InlineCanvasService {
   private readonly sessions = new Map<string, InlineCanvasSession>();
-  private readonly writes = new Map<string, { digest: string; result: Promise<{ url: string; handOffId: string | null }> }>();
+  private readonly writes = new Map<string, { digest: string; result: Promise<{ url: string; handOffId: string | null; linkedThread: boolean }> }>();
   readonly origin: string;
   constructor(origin: string, private readonly request: typeof fetch = fetch) {
     const url = new URL(origin);
@@ -83,12 +83,12 @@ export class InlineCanvasService {
     if (session.id !== id) throw new Error('The canvas moved. Reopen it before posting feedback.');
     return session;
   }
-  async notify(id: string, url: string): Promise<{ sent: true; handOffId: string }> {
+  async notify(id: string, url: string): Promise<{ sent: true; handOffId: string | null }> {
     const session = await this.restore(id);
     if (!isTicketCommentUrl(session.repo, session.ticketNumber, url) || !url.includes('#issuecomment-')) throw new Error('Use the posted feedback comment.');
-    return z.object({ sent: z.literal(true), handOffId: z.string() }).parse(await this.json(`/api/repos/${session.repo}/canvas-thread`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: session.ticketNumber, url }) }));
+    return z.object({ sent: z.literal(true), handOffId: z.string().nullable() }).parse(await this.json(`/api/repos/${session.repo}/canvas-thread`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: session.ticketNumber, url }) }));
   }
-  post(id: string, requestId: string, body: string): Promise<{ url: string; handOffId: string | null }> {
+  post(id: string, requestId: string, body: string): Promise<{ url: string; handOffId: string | null; linkedThread: boolean }> {
     if (!/^[\w-]{1,100}$/.test(requestId) || !isCanvasNotesComment(body)) throw new Error('Invalid canvas feedback.');
     const digest = createHash('sha256').update(body).digest('hex');
     const key = `${id}:${requestId}`;
@@ -104,7 +104,7 @@ export class InlineCanvasService {
     void result.catch(() => this.writes.delete(key));
     return result;
   }
-  private async save(session: InlineCanvasSession, body: string): Promise<{ url: string; handOffId: string | null }> {
+  private async save(session: InlineCanvasSession, body: string): Promise<{ url: string; handOffId: string | null; linkedThread: boolean }> {
     const at = body.lastIndexOf(CANVAS_NOTES_MARKER);
     const block = body.slice(at + CANVAS_NOTES_MARKER.length).trimEnd();
     if (!block.endsWith('-->')) throw new Error('Canvas feedback needs its canonical data marker.');
@@ -124,8 +124,8 @@ export class InlineCanvasService {
       return result;
     });
     const comment = canvasNotesComment({ branch: asset.branch, sha: asset.sha!, source: raw.source, pages: session.bundle.pages.map(page => page.id), options: Object.fromEntries(session.bundle.pages.map(page => [page.id, page.items.map(item => item.id)])) }, marks);
-    const value = z.object({ url: z.string(), handOffId: z.string().nullable().optional() }).parse(await this.json(`/api/repos/${session.repo}/canvas-notes`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: session.ticketNumber, body: comment }) }));
+    const value = z.object({ url: z.string(), handOffId: z.string().nullable().optional(), linkedThread: z.boolean().optional() }).parse(await this.json(`/api/repos/${session.repo}/canvas-notes`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: session.ticketNumber, body: comment }) }));
     if (!isTicketCommentUrl(session.repo, session.ticketNumber, value.url)) throw new Error('Wayfinder returned a comment on another ticket.');
-    return { url: value.url, handOffId: value.handOffId ?? null };
+    return { url: value.url, handOffId: value.handOffId ?? null, linkedThread: value.linkedThread ?? false };
   }
 }
