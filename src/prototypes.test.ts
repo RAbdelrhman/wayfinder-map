@@ -19,7 +19,7 @@ it('keeps runtime page parameters out of the GitHub file path', () => {
   expect(parsePrototypeFilePath(parsed.pathname)?.file).toBe('variants/inbox.html');
 });
 
-it.each(['viewer-12', 'viewer-13', 'viewer-14', 'viewer-15'])('reads saved %s URLs without treating the cache version as a file directory', (version) => {
+it.each(['viewer-12', 'viewer-13', 'viewer-14', 'viewer-15', 'viewer-16'])('reads saved %s URLs without treating the cache version as a file directory', (version) => {
   const sha = 'a'.repeat(40);
   const prefix = '/proto/octo/one/prototype%2F207/';
   expect(parsePrototypeFilePath(`${prefix}${sha}/${version}/prototypes/canvas/index.html`)).toEqual({

@@ -142,7 +142,7 @@ type ToCanvas =
 - `hitTest.selector` (at most 2,000 characters) names the exact element to answer for: the outline under the pointer, or the target picked with Tab and Enter. The wrapper answers for that element when it resolves and is still visible, and otherwise for whatever is at `x`, `y`. A wrapper handing the point to its option passes the selector on unchanged. `palette: true` asks for the option's most-used colours too. The `hit` answer's `selector` is `null` when the element's path would be longer than 2,000 characters; the viewer then picks it by its point.
 - Pins are stored as **option-relative fractions** (`option`, `fx`, `fy`) plus the page. They survive zoom, pan, window size and a different laptop, and they read well when written out in the GitHub comment the map decided on.
 - `state` is posted on `canvas:change`, on `hashchange`, and (for `dom`) when a `MutationObserver` sees `#stage`'s style or `#present-view`'s `hidden` change. It is throttled to one per animation frame.
-- `key: 'Escape'` lets Esc return to the map even while focus is inside the iframe. The canvas still gets Esc first to leave present mode.
+- `key: 'Escape'` lets Esc return to the map even while focus is inside the iframe. An option can clear its search or dismiss a menu with `preventDefault()` or `stopPropagation()`. The bridge forwards an unused press after the option handles it. The canvas still gets Esc first to leave present mode.
 
 ### Fallback for canvases without the engine hook
 
