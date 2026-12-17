@@ -401,6 +401,43 @@ try {
 
     await checkStepping(page, presented, `Scale ${String(scale)}, phone presentation`);
 
+    // A tablet canvas fits the iframe itself. The earlier phone fixture only scaled
+    // content inside the iframe. Chrome's cross-frame boundingBox does not account
+    // for CSS zoom here, so use the known fit factor and the local DOM rectangle.
+    const tablet = engine.locator('#present-frame');
+    for (const fit of ['zoom', 'transform']) {
+      const factor = 0.5;
+      await tablet.evaluate((frame, mode) => {
+        frame.style.cssText = 'position:fixed; inset:120px auto auto 100px; width:800px; height:1228px; max-width:none; max-height:none; border:0; transform-origin:0 0; z-index:20';
+        frame.style.zoom = mode === 'zoom' ? '0.5' : '1';
+        frame.style.transform = mode === 'transform' ? 'scale(0.5)' : 'none';
+      }, fit);
+      await toolOn();
+      const frameBox = await tablet.boundingBox();
+      assert.ok(frameBox && Math.abs(frameBox.width - 400) <= 1 && Math.abs(frameBox.height - 614) <= 1, `Check ${fit} on the frame itself`);
+      const fitted = async (selector) => {
+        const r = await presented.locator(selector).evaluate(el => el.getBoundingClientRect().toJSON());
+        return { left: frameBox.x + r.left * factor, top: frameBox.y + r.top * factor, width: r.width * factor, height: r.height * factor };
+      };
+      for (const [selector, name] of [['#card-h', 'Weekly summary'], ['#delete-icon', 'svg in Delete'], ['#row1-title', 'Alpha map']]) {
+        const box = await fitted(selector);
+        const { x, y } = point(box, [0.5, 0.5]);
+        await page.mouse.move(x, y);
+        await outlined(box, `${fit} on ${selector}`, name);
+        if (selector === '#row1-title') {
+          await page.locator('.cf-capture').focus();
+          await page.keyboard.press('ArrowUp');
+          await outlined(await fitted('#row1'), `${fit} stepped row`);
+          await page.keyboard.press('ArrowDown');
+          await outlined(box, `${fit} back to title`, name);
+        }
+        await page.mouse.click(x, y);
+        const { mark } = await saved(`${fit} on ${selector}`);
+        assert.ok(same(mark, box), `${fit} saved ${show(mark)}, expected ${show(box)}`);
+      }
+      console.log(`Scale ${String(scale)}: fitted tablet via CSS ${fit} passed.`);
+    }
+
     assert.deepEqual(errors, [], 'no page errors');
     console.log(`Scale ${String(scale)}: ${String(HOVERS.length)} structures outlined and saved, ${String(edgeClicks)} edge clicks, straddle, Enter, inner scroll and backdrop passed.`);
     await context.close();

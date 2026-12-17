@@ -103,7 +103,12 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
   };
   const ready = (): void => {
     // A newly presented option has not seen the marks yet.
-    document.querySelector('#present-frame')?.addEventListener('load', queueLayout);
+    const frame = document.querySelector('#present-frame');
+    if (frame) {
+      frame.addEventListener('load', queueLayout);
+      // Fit / Actual size can change the outer frame without resizing the option document.
+      new MutationObserver(queueLayout).observe(frame, { attributes: true, attributeFilter: ['style', 'class'] });
+    }
     post({ type: 'document', id: documentId });
     post({
       type: 'ready',
@@ -251,7 +256,32 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
     return { width: Math.max(root.scrollWidth, innerWidth), height: Math.max(root.scrollHeight, innerHeight) };
   };
   const rectOf = (rect: Rect): Rect => ({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
-  const offset = (rect: Rect, by: Rect): Rect => ({ ...rect, left: rect.left + by.left, top: rect.top + by.top });
+  /**
+   * A fitted iframe still answers elementFromPoint in its own layout pixels. Its displayed
+   * border box, in the board's coordinates, also includes CSS zoom and axis-aligned scale
+   * transforms on its ancestors. Read it each time, including after fitting or scrolling.
+   * Transforms inside the option are already accounted for by the option's browser layout.
+   */
+  const frameSpace = (frame: HTMLIFrameElement) => {
+    const box = frame.getBoundingClientRect();
+    // offsetWidth/Height round to whole pixels. Keep fractional, unscaled frames 1:1.
+    const ratio = (display: number, layout: number): number =>
+      display > 0 && layout > 0 && Math.abs(display - layout) > 0.5 ? display / layout : 1;
+    const sx = ratio(box.width, frame.offsetWidth), sy = ratio(box.height, frame.offsetHeight);
+    const style = getComputedStyle(frame);
+    const px = (value: string): number => Number.parseFloat(value) || 0;
+    const left = box.left + (px(style.borderLeftWidth) + px(style.paddingLeft)) * sx;
+    const top = box.top + (px(style.borderTopWidth) + px(style.paddingTop)) * sy;
+    const width = box.right - left - (px(style.borderRightWidth) + px(style.paddingRight)) * sx;
+    const height = box.bottom - top - (px(style.borderBottomWidth) + px(style.paddingBottom)) * sy;
+    return {
+      viewport: { left, top, width, height },
+      inside: (x: number, y: number) => x >= left && y >= top && x < left + width && y < top + height,
+      point: (x: number, y: number) => ({ x: (x - left) / sx, y: (y - top) / sy }),
+      delta: (dx: number, dy: number) => ({ dx: dx / sx, dy: dy / sy }),
+      rect: (r: Rect): Rect => ({ left: left + r.left * sx, top: top + r.top * sy, width: r.width * sx, height: r.height * sy }),
+    };
+  };
   /**
    * The containers around a picked element, innermost first, for stepping the outline out with the arrow keys.
    * A wrapper with the same box as the entry before it is skipped, so each step visibly widens the outline.
@@ -357,18 +387,18 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
   window.addEventListener('resize', queueLayout);
   const annotate = (message: Record<string, unknown>): boolean => {
     const frame = presentFrame();
-    const box = frame ? frame.getBoundingClientRect() : null;
     if (message['type'] === 'hitTest' && typeof message['requestId'] === 'number' && typeof message['x'] === 'number' && typeof message['y'] === 'number') {
       const { requestId, x, y } = message as { requestId: number; x: number; y: number };
       const colors = message['palette'] === true;
       const selector = typeof message['selector'] === 'string' && message['selector'].length <= 2000 ? message['selector'] : undefined;
-      if (frame && box) {
+      if (frame) {
+        const space = frameSpace(frame);
         // The canvas's own chrome (its notes, its toolbar) can sit over the option: that point is not on it.
-        if (x < box.left || y < box.top || x > box.right || y > box.bottom || document.elementFromPoint(x, y) !== frame)
+        if (!space.inside(x, y) || document.elementFromPoint(x, y) !== frame)
           post({ type: 'hit', requestId, miss: true });
         else
           frame.contentWindow?.postMessage(
-            { wf: 1, type: 'hitTest', requestId, x: x - box.left, y: y - box.top, palette: colors, ...(selector === undefined ? {} : { selector }) },
+            { wf: 1, type: 'hitTest', requestId, ...space.point(x, y), palette: colors, ...(selector === undefined ? {} : { selector }) },
             '*',
           );
       } else hitHere(requestId, x, y, colors, selector);
@@ -391,8 +421,10 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
       const { dx, dy } = message as { dx: number; dy: number };
       const x = typeof message['x'] === 'number' ? message['x'] : 0,
         y = typeof message['y'] === 'number' ? message['y'] : 0;
-      if (frame && box) frame.contentWindow?.postMessage({ wf: 1, type: 'scroll', dx, dy, x: x - box.left, y: y - box.top }, '*');
-      else {
+      if (frame && document.elementFromPoint(x, y) === frame) {
+        const space = frameSpace(frame);
+        frame.contentWindow?.postMessage({ wf: 1, type: 'scroll', ...space.delta(dx, dy), ...space.point(x, y) }, '*');
+      } else {
         // The wheel goes to whatever would scroll under the pointer: an inner pane, or the page.
         let node: Element | null = document.elementFromPoint(x, y);
         for (; node && node !== document.documentElement && node !== document.body; node = node.parentElement) {
@@ -409,30 +441,30 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
   };
   /** Hits and layouts from the presented option, moved into this document's coordinates. */
   const relay = (message: Record<string, unknown>): void => {
-    const box = presentFrame()?.getBoundingClientRect();
-    if (!box) return;
-    const by = { left: box.left, top: box.top, width: 0, height: 0 };
+    const frame = presentFrame();
+    if (!frame) return;
+    const space = frameSpace(frame);
     if (message['type'] === 'hit') {
       const rect = message['rect'] as Rect | null | undefined;
       const chain = Array.isArray(message['chain'])
         ? (message['chain'] as ({ name: string; selector: string; rect: Rect | null } | null)[]).map((item) =>
             // The viewer checks each entry; one without a box is passed on as it is, and drops the chain there.
-            item?.rect ? { name: item.name, selector: item.selector, rect: offset(item.rect, by) } : item,
+            item?.rect ? { name: item.name, selector: item.selector, rect: space.rect(item.rect) } : item,
           )
         : undefined;
-      post({ ...message, ...(rect ? { rect: offset(rect, by) } : {}), ...(chain ? { chain } : {}) });
+      post({ ...message, ...(rect ? { rect: space.rect(rect) } : {}), ...(chain ? { chain } : {}) });
     }
     if (message['type'] === 'targets' && Array.isArray(message['items'])) {
       const items = (message['items'] as { name: string; selector: string; rect: Rect }[]).map((item) => ({
         name: item.name,
         selector: item.selector,
-        rect: offset(item.rect, by),
+        rect: space.rect(item.rect),
       }));
       post({ type: 'targets', items });
     }
     if (message['type'] === 'layout' && Array.isArray(message['marks'])) {
-      const marks = (message['marks'] as { id: number; rect: Rect | null }[]).map((mark) => ({ id: mark.id, rect: mark.rect ? offset(mark.rect, by) : null }));
-      post({ type: 'layout', marks, viewport: { left: box.left, top: box.top, width: box.width, height: box.height } });
+      const marks = (message['marks'] as { id: number; rect: Rect | null }[]).map((mark) => ({ id: mark.id, rect: mark.rect ? space.rect(mark.rect) : null }));
+      post({ type: 'layout', marks, viewport: space.viewport });
     }
   };
 
