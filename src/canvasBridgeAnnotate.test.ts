@@ -131,6 +131,73 @@ describe('wrapper hit tests and marks (#213)', () => {
     expect(page.sent('hit').at(-1)).toMatchObject({ requestId: 4, selector: '#b' });
   });
 
+  it('sends the containers around the hit, innermost first, skipping a wrapper the same size and stopping below body', () => {
+    const page = boot(`<main id="app"><ol id="rows" aria-label="Recent maps"><li id="row"><div id="wrap"><div id="title">Alpha map</div></div><div>3 tickets</div></li></ol></main>`);
+    const box = (left: number, top: number, width: number, height: number) => () => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) });
+    document.querySelector('#title')!.getBoundingClientRect = box(20, 20, 100, 20);
+    // Within a pixel of the title: the same box, so no visible step.
+    document.querySelector('#wrap')!.getBoundingClientRect = box(20.5, 20, 100.5, 20);
+    document.querySelector('#row')!.getBoundingClientRect = box(10, 10, 300, 50);
+    document.querySelector('#rows')!.getBoundingClientRect = box(0, 0, 400, 300);
+    document.querySelector('#app')!.getBoundingClientRect = box(0, 0, 800, 600);
+    document.elementFromPoint = () => document.querySelector('#title');
+    page.from({ type: 'hitTest', requestId: 1, x: 30, y: 30 });
+    expect(page.sent('hit').at(-1)!['chain']).toEqual([
+      { name: 'Alpha map3 tickets', selector: '#row', rect: { left: 10, top: 10, width: 300, height: 50 } },
+      { name: 'Recent maps', selector: '#rows', rect: { left: 0, top: 0, width: 400, height: 300 } },
+      { name: 'main', selector: '#app', rect: { left: 0, top: 0, width: 800, height: 600 } },
+    ]);
+    // A selector hit carries the chain of the element it names.
+    page.from({ type: 'hitTest', requestId: 2, x: 30, y: 30, selector: '#row' });
+    expect((page.sent('hit').at(-1)!['chain'] as { selector: string }[]).map((part) => part.selector)).toEqual(['#rows', '#app']);
+    // Nothing picked, no chain.
+    document.elementFromPoint = () => document.body;
+    page.from({ type: 'hitTest', requestId: 3, x: 30, y: 30 });
+    expect(page.sent('hit').at(-1)).not.toHaveProperty('chain');
+  });
+
+  it('caps the chain so the message stays small', () => {
+    const depth = 20;
+    const page = boot(`${'<div>'.repeat(depth)}<p id="deep">Deep</p>${'</div>'.repeat(depth)}`);
+    let size = 10;
+    for (const el of [document.querySelector('#deep')!, ...[...document.querySelectorAll('div')].reverse()]) {
+      const grown = (size += 10);
+      el.getBoundingClientRect = () => ({ left: 0, top: 0, width: grown, height: grown, right: grown, bottom: grown, x: 0, y: 0, toJSON: () => ({}) });
+    }
+    document.elementFromPoint = () => document.querySelector('#deep');
+    page.from({ type: 'hitTest', requestId: 1, x: 5, y: 5 });
+    expect(page.sent('hit').at(-1)!['chain']).toHaveLength(12);
+  });
+
+  it('moves the presented option’s chain into the board’s coordinates, like its rect', () => {
+    const page = boot('<div id="present-view"><iframe id="present-frame"></iframe></div>');
+    const frame = document.querySelector<HTMLIFrameElement>('#present-frame')!;
+    const child = { postMessage: vi.fn() };
+    Object.defineProperty(frame, 'contentWindow', { value: child });
+    frame.getBoundingClientRect = () => ({ left: 100, top: 40, width: 400, height: 600, right: 500, bottom: 640, x: 100, y: 40, toJSON: () => ({}) });
+    const event = new MessageEvent('message', {
+      data: {
+        wf: 1,
+        type: 'hit',
+        requestId: 1,
+        x: 0.1,
+        y: 0.1,
+        name: 'Alpha map',
+        selector: '#title',
+        color: null,
+        rect: { left: 10, top: 10, width: 50, height: 20 },
+        chain: [{ name: 'Row', selector: '#row', rect: { left: 5, top: 5, width: 200, height: 40 } }, { name: 'Broken', selector: '#x' }],
+      },
+    });
+    Object.defineProperty(event, 'source', { value: child });
+    window.dispatchEvent(event);
+    expect(page.sent('hit').at(-1)).toMatchObject({
+      rect: { left: 110, top: 50, width: 50, height: 20 },
+      // An entry without a box goes on as it came, for the viewer to reject.
+      chain: [{ name: 'Row', selector: '#row', rect: { left: 105, top: 45, width: 200, height: 40 } }, { name: 'Broken', selector: '#x' }],
+    });
+  });
+
   it('writes a selector that finds each element again, SVG camelCase included', () => {
     const page = boot(`<main><p>One</p><p>Two</p><svg><defs><linearGradient><stop></stop></linearGradient><clipPath><rect></rect></clipPath></defs>
       <foreignObject><div>Inside</div></foreignObject><foreignObject><span>Also</span></foreignObject></svg><p id="dup">x</p><p id="dup">y</p></main>`);
@@ -235,8 +302,15 @@ describe('wrapper hit tests and marks (#213)', () => {
     const leaf = document.querySelector('#leaf')!;
     leaf.removeAttribute('id');
     document.elementFromPoint = () => leaf;
+    // Each wrapper a pixel larger than the one inside it, so each is a step out.
+    for (const [i, el] of [...document.querySelectorAll('main *')].entries())
+      (el as HTMLElement).getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000 - i, height: 1000 - i, right: 1000 - i, bottom: 1000 - i, x: 0, y: 0, toJSON: () => ({}) });
     page.from({ type: 'hitTest', requestId: 3, x: 10, y: 20 });
     expect(page.sent('hit').at(-1)).toMatchObject({ requestId: 3, name: 'Leaf', selector: null });
+    // Its containers too deep to name by selector are left out of the steps; the shallow ones stay.
+    const chain = page.sent('hit').at(-1)!['chain'] as { selector: unknown }[];
+    expect(chain.length).toBeGreaterThan(0);
+    expect(chain.every((part) => typeof part.selector === 'string' && part.selector.length <= 2000)).toBe(true);
     for (const el of document.querySelectorAll('main *'))
       (el as HTMLElement).getBoundingClientRect = () => ({ left: 10, top: 20, width: 120, height: 30, right: 130, bottom: 50, x: 10, y: 20, toJSON: () => ({}) });
     page.from({ type: 'targets' });

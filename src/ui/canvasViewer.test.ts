@@ -318,6 +318,28 @@ describe('pin and note messages and routes (#213)', () => {
     ])
       expect(readCanvasMessage(value)).toBeNull();
   });
+  it('keeps the containers around a hit, and drops a malformed chain but not the hit', () => {
+    const rect = { left: 1, top: 2, width: 3, height: 4 };
+    const hit = { wf: 1, type: 'hit', requestId: 3, x: 0.2, y: 0.4, name: 'Alpha map', selector: '#title', color: '#2f6fd0', rect };
+    const chain = [
+      { name: 'Alpha map 3 tickets', selector: '#row', rect: { left: 0, top: 0, width: 10, height: 10 } },
+      { name: 'Recent maps', selector: '#rows', rect: { left: 0, top: 0, width: 20, height: 40 } },
+    ];
+    expect(readCanvasMessage({ ...hit, chain })).toEqual({ ...hit, chain });
+    // Only the three fields travel on.
+    expect(readCanvasMessage({ ...hit, chain: [{ ...chain[0], extra: '<b>' }] })).toEqual({ ...hit, chain: [chain[0]] });
+    for (const bad of [
+      [{ ...chain[0], rect: { left: 1 } }],
+      [{ ...chain[0], name: 'x'.repeat(201) }],
+      [{ ...chain[0], selector: 'x'.repeat(2001) }],
+      [{ ...chain[0], selector: '' }],
+      [{ ...chain[0], name: null }],
+      [null],
+      Array.from({ length: 13 }, () => chain[0]),
+      'chain',
+    ])
+      expect(readCanvasMessage({ ...hit, chain: bad })).toEqual(hit);
+  });
   it('carries the ticket, pick ticket and variants from the entry to the viewer route', () => {
     const prototype: Prototype = {
       branch: 'prototype/207',

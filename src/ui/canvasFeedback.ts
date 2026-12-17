@@ -113,11 +113,22 @@ export type CanvasHit =
       /** Where inside the element under the point, so a pin follows it. */
       ax?: number;
       ay?: number;
+      /** The containers around the element, innermost first, that the arrow keys step the outline through. */
+      chain?: CanvasPart[];
       palette?: [string, string][];
     };
+/** An element on the canvas the outline can show: what it is called, how to find it again, and its box. */
+export interface CanvasPart {
+  name: string;
+  selector: string;
+  rect: Rect;
+}
 
 /** How far, in CSS px, a click may land from the last pointer move and still be the pick at that move's point, which the outline shows. */
 const HOVER_SLOP = 1.5;
+/** The Up and Down key caps on the element and colour hints. The caps are drawn; the sentence is for screen readers. */
+const STEP_KEYS =
+  '<kbd aria-hidden="true">↑</kbd><kbd aria-hidden="true">↓</kbd><span class="sr-only">Up and Down arrows widen the outline to the container around it and narrow it back.</span>';
 const NO_BRIDGE = 'This canvas did not answer, so Wayfinder cannot tell where you are pointing.';
 const HEX = /^#[0-9a-f]{6}$/;
 const plural = (n: number, one: string): string => `${String(n)} ${one}${n === 1 ? '' : 's'}`;
@@ -155,7 +166,23 @@ export class CanvasFeedback {
   private readonly sessions = new Map<string, Session>();
   private nextId = 1;
   private nextRequest = 1;
-  private readonly requests = new Map<number, { purpose: 'hover' | 'near' | FeedbackTool; where: string; x: number; y: number; mark?: number }>();
+  private readonly requests = new Map<
+    number,
+    { purpose: 'hover' | 'near' | 'step' | FeedbackTool; where: string; x: number; y: number; mark?: number }
+  >();
+  /**
+   * A keyboard target's containers still being asked for: the newest question, the level the presses since then
+   * want, and whether a press (not a canvas move) asked, which is said aloud.
+   */
+  private stepping: { requestId: number; target: string; level: number; announce: boolean } | null = null;
+  /**
+   * The newest step and pointer hover questions. The outline belongs to whichever was asked last, so an answer
+   * asked before the other is dropped.
+   */
+  private lastStep = 0;
+  private lastHover = 0;
+  /** Set while a repaint puts focus back on the element it rebuilt, which is not a move to another target. */
+  private refocusing = false;
   /** Keyed by the element's selector, which the canvas sends: it survives filtering and scrolling. */
   private targets: { key: string; name: string; rect: Rect }[] = [];
   /** Each moved pin's latest movement question; older answers are dropped. */
@@ -178,8 +205,21 @@ export class CanvasFeedback {
   private markdownView = false;
   private notice: string | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The outline, with the point and page it was asked for, so a click can save exactly what it shows. */
-  private hover: { rect: Rect; name: string; selector: string | null; x: number; y: number; where: string } | null = null;
+  /**
+   * What the outline shows: the exact part, the containers around it, and how many steps out the arrow keys have
+   * widened it. `target` is the keyboard target it was stepped from; without one it follows the pointer.
+   */
+  private hover: {
+    rect: Rect;
+    name: string;
+    selector: string | null;
+    x: number;
+    y: number;
+    where: string;
+    chain: CanvasPart[];
+    level: number;
+    target?: string;
+  } | null = null;
   private layout = new Map<number, Rect | null>();
   private viewport: Rect | null = null;
   private palette: [string, string][] = [];
@@ -448,10 +488,10 @@ export class CanvasFeedback {
         return `<button type="button" class="cf-el${open}${posted}" style="left:${String(rect.left)}px;top:${String(rect.top)}px;width:${String(rect.width)}px;height:${String(rect.height)}px" data-fb-mark="${String(mark.id)}" aria-label="${label}"><span class="cf-el-n">${n}</span>${chip}</button>`;
       })
       .join('');
-    const hover =
-      this.hover && (this.tool === 'element' || this.tool === 'color')
-        ? `<div class="cf-hover" style="left:${String(this.hover.rect.left)}px;top:${String(this.hover.rect.top)}px;width:${String(this.hover.rect.width)}px;height:${String(this.hover.rect.height)}px"><span>${escapeHtml(this.hover.name)}</span></div>`
-        : '';
+    const shownPart = this.tool === 'element' || this.tool === 'color' ? this.outlined() : null;
+    const hover = shownPart
+      ? `<div class="cf-hover" style="left:${String(shownPart.rect.left)}px;top:${String(shownPart.rect.top)}px;width:${String(shownPart.rect.width)}px;height:${String(shownPart.rect.height)}px"><span>${escapeHtml(shownPart.name)}</span></div>`
+      : '';
     const capture = this.tool && !this.offReason(this.tool, context)
       ? `<div class="cf-capture" data-fb-capture tabindex="-1" aria-hidden="true"></div>`
       : '';
@@ -483,7 +523,11 @@ export class CanvasFeedback {
         insertTrustedHtml(kept, 'afterend', html.slice(capture.length));
       } else setTrustedHtml(this.marksLayer, html);
       this.marksHtml = html;
-      if (focused) [...this.marksLayer.querySelectorAll<HTMLElement>(`[${focused.name}]`)].find((el) => el.getAttribute(focused.name) === focused.value)?.focus({ preventScroll: true });
+      if (focused) {
+        this.refocusing = true;
+        [...this.marksLayer.querySelectorAll<HTMLElement>(`[${focused.name}]`)].find((el) => el.getAttribute(focused.name) === focused.value)?.focus({ preventScroll: true });
+        this.refocusing = false;
+      }
     }
     this.placePopover();
   }
@@ -491,8 +535,8 @@ export class CanvasFeedback {
     if (this.notice) return `<div class="cf-hint is-soft" role="status">${icon(INFO)}${escapeHtml(this.notice)}</div>`;
     if (this.editing !== null) return '';
     if (this.tool === 'pin') return `<div class="cf-hint" role="status">${icon(FEEDBACK_ICONS.pin)}Click to drop a pin. Enter drops one in the middle; arrow keys move it. <kbd>Esc</kbd> stops.</div>`;
-    if (this.tool === 'element') return `<div class="cf-hint" role="status">${icon(FEEDBACK_ICONS.cursor)}Hover or Tab to an element, then click or press Enter. <kbd>Esc</kbd> stops.</div>`;
-    if (this.tool === 'color') return `<div class="cf-hint" role="status">${icon(FEEDBACK_ICONS.drop)}Pick an element to change its colour. <kbd>Esc</kbd> stops.</div>`;
+    if (this.tool === 'element') return `<div class="cf-hint" role="status">${icon(FEEDBACK_ICONS.cursor)}Hover or Tab to an element, then click or press Enter. <kbd>Esc</kbd> stops.${STEP_KEYS}</div>`;
+    if (this.tool === 'color') return `<div class="cf-hint" role="status">${icon(FEEDBACK_ICONS.drop)}Pick an element to change its colour. <kbd>Esc</kbd> stops.${STEP_KEYS}</div>`;
     if (this.bridged(context) && context.option === null && context.source !== 'loading')
       return `<div class="cf-hint is-soft" role="status">${icon(INFO)}Open an option to pin it. Notes work here too.</div>`;
     return '';
@@ -688,8 +732,11 @@ export class CanvasFeedback {
     this.viewport = viewport;
     // The canvas moved: what can be selected moved with it, and a still pointer is over something else.
     this.askTargets();
+    // A focused target's stepped outline was placed after the pointer's, so it is what follows the canvas.
     const at = this.pointerAt();
-    if (at && (this.tool === 'element' || this.tool === 'color')) this.hoverAt(at.x, at.y);
+    if (this.stepping) this.stepFrom(this.stepping.target, this.stepping.level, false);
+    else if (this.hover?.target !== undefined) this.stepFrom(this.hover.target, this.hover.level, false);
+    else if (at && (this.tool === 'element' || this.tool === 'color')) this.hoverAt(at.x, at.y);
     this.paintMarks();
   }
   onTargets(items: readonly { name: string; selector: string; rect: Rect }[]): void {
@@ -717,9 +764,23 @@ export class CanvasFeedback {
       // Outline nothing from an answer about another canvas, page or option, or for a point the pointer has left.
       const at = this.pointerAt();
       const fresh = asked.where === this.where(context) && at?.x === asked.x && at.y === asked.y;
-      this.hover =
-        fresh && !hit.miss && hit.rect && hit.name ? { rect: hit.rect, name: hit.name, selector: hit.selector, x: asked.x, y: asked.y, where: asked.where } : null;
-      this.paintMarks();
+      const was = this.hover;
+      const widened = was && was.target === undefined && was.level > 0 ? was.chain[was.level - 1] : undefined;
+      // A keyboard step placed since this was asked is the newer outline. A widened outline the pointer is still
+      // inside stays until the answer for where the pointer is now.
+      const keep = hit.requestId < this.lastStep || (!fresh && widened && at && asked.where === this.where(context) && within(widened.rect, at.x, at.y));
+      if (!keep) {
+        this.hover =
+          fresh && !hit.miss && hit.rect && hit.name
+            ? { rect: hit.rect, name: hit.name, selector: hit.selector, x: asked.x, y: asked.y, where: asked.where, chain: hit.chain ?? [], level: 0 }
+            : null;
+        // A widened outline holds while the pointer stays inside it, whichever part of it the pointer is over.
+        if (this.hover && widened) {
+          const level = this.hover.chain.findIndex((part) => part.selector === widened.selector);
+          if (level >= 0 && within(this.hover.chain[level]!.rect, asked.x, asked.y)) this.hover.level = level + 1;
+        }
+        this.paintMarks();
+      }
       if (this.hoverAgain) {
         const { x, y } = this.hoverAgain;
         this.hoverAgain = null;
@@ -729,6 +790,7 @@ export class CanvasFeedback {
     }
     // A late answer about another canvas, page or option describes nothing on screen.
     if (asked.where !== this.where(context)) return;
+    if (purpose === 'step') return this.stepped(hit, asked);
     if (hit.miss) return;
     if (hit.palette) this.palette = hit.palette;
     if (purpose === 'near') {
@@ -766,13 +828,19 @@ export class CanvasFeedback {
     return JSON.stringify([context.url, this.currentPage(context).id, this.currentOption(context)]);
   }
   /** With `selector`, the canvas answers for that element, so it is what gets picked whatever lies at the point. */
-  private request(purpose: 'hover' | 'near' | FeedbackTool, x: number, y: number, { mark, selector }: { mark?: number; selector?: string } = {}): void {
+  private request(
+    purpose: 'hover' | 'near' | 'step' | FeedbackTool,
+    x: number,
+    y: number,
+    { mark, selector }: { mark?: number; selector?: string } = {},
+  ): number | null {
     const requestId = this.nextRequest++;
     const context = this.host.context();
-    if (!context) return;
+    if (!context) return null;
     this.requests.set(requestId, { purpose, where: this.where(context), x, y, ...(mark === undefined ? {} : { mark }) });
     if (purpose === 'near' && mark !== undefined) this.latestNear.set(mark, requestId);
     this.host.send({ type: 'hitTest', requestId, x, y, ...(selector ? { selector } : {}), ...(purpose === 'color' ? { palette: true } : {}) });
+    return requestId;
   }
   /**
    * A pointer pick asks about the point the outline is, or is about to be, asked for: the last pointer position.
@@ -784,10 +852,20 @@ export class CanvasFeedback {
   private pick(tool: FeedbackTool, x: number, y: number): void {
     const context = this.host.context();
     const at = this.pointerAt();
-    if (tool === 'pin' || !context || !at || Math.hypot(at.x - x, at.y - y) > HOVER_SLOP) return this.request(tool, x, y);
+    const settled = tool === 'pin' || !context ? null : this.settledHover();
+    // An outline widened with the arrow keys is what a click inside it saves, once it is answered for this point.
+    const widened = settled && settled.level > 0 ? this.outlined() : null;
+    if (widened && within(widened.rect, x, y)) this.request(tool, x, y, { selector: widened.selector });
+    else if (tool === 'pin' || !context || !at || Math.hypot(at.x - x, at.y - y) > HOVER_SLOP) this.request(tool, x, y);
+    else this.request(tool, at.x, at.y, settled?.selector ? { selector: settled.selector } : {});
+  }
+  /** The pointer's outline, when its answer is in and is for the pointer's current point, page and option. */
+  private settledHover(): NonNullable<CanvasFeedback['hover']> | null {
+    const context = this.host.context();
+    const at = this.pointerAt();
     const hover = this.hover;
-    const settled = hover && !this.hoverPending && !this.hoverAgain && hover.x === at.x && hover.y === at.y && hover.where === this.where(context);
-    this.request(tool, at.x, at.y, settled && hover.selector ? { selector: hover.selector } : {});
+    if (!context || !at || !hover || hover.target !== undefined || this.hoverPending || this.hoverAgain) return null;
+    return hover.x === at.x && hover.y === at.y && hover.where === this.where(context) ? hover : null;
   }
   /** The pointer's point in the canvas as it is now placed. */
   private pointerAt(): { x: number; y: number } | null {
@@ -809,7 +887,90 @@ export class CanvasFeedback {
       return;
     }
     this.hoverPending = true;
-    this.request('hover', x, y);
+    this.lastHover = this.request('hover', x, y) ?? this.lastHover;
+  }
+  /** The part the outline shows: the exact part, or the container the arrow keys widened it to. */
+  private outlined(): CanvasPart | null {
+    const hover = this.hover;
+    if (!hover) return null;
+    const part = hover.level > 0 ? hover.chain[hover.level - 1] : undefined;
+    return part ?? (hover.selector === null ? { name: hover.name, selector: '', rect: hover.rect } : { name: hover.name, selector: hover.selector, rect: hover.rect });
+  }
+  /**
+   * Asks for a keyboard target's containers, to outline the one `level` steps out from it. A question still
+   * unanswered is dropped: only the newest answer is applied.
+   */
+  private stepFrom(key: string, level: number, announce: boolean): void {
+    const target = this.targets.find((candidate) => candidate.key === key);
+    const rect = target?.rect ?? this.hover?.rect;
+    if (!rect) return;
+    const pending = this.stepping;
+    if (pending) this.requests.delete(pending.requestId);
+    this.stepping = null;
+    const requestId = this.request('step', rect.left + rect.width / 2, rect.top + rect.height / 2, { selector: key });
+    if (requestId === null) return;
+    this.lastStep = requestId;
+    this.stepping = { requestId, target: key, level, announce: announce || (pending?.target === key && pending.announce) };
+  }
+  private stepped(hit: CanvasHit, asked: { x: number; y: number }): void {
+    const stepping = this.stepping;
+    if (stepping?.requestId !== hit.requestId) return;
+    // Answered, even by a miss: the next press asks again.
+    this.stepping = null;
+    // A miss outlines nothing, and a pointer hover asked since the step is the newer outline.
+    if (hit.miss || hit.requestId < this.lastHover) return;
+    // Focus moved on before the answer: the outline belongs to the target focused now. An answer for another
+    // element came from the point because the target's selector no longer finds it: it says nothing about the target.
+    if (this.focusedTarget() !== stepping.target || hit.selector !== stepping.target || !hit.rect || !hit.name) return;
+    const context = this.host.context();
+    if (!context) return;
+    const chain = hit.chain ?? [];
+    const level = clamp(stepping.level, 0, chain.length);
+    this.hover = { rect: hit.rect, name: hit.name, selector: hit.selector, x: asked.x, y: asked.y, where: this.where(context), chain, level, target: stepping.target };
+    // A repeat for a canvas that moved keeps the outline quietly; a press says where it went.
+    if (stepping.announce) this.announceStep(level === stepping.level, stepping.level > 0);
+    this.paintMarks();
+  }
+  /** Says what the outline now shows, or that it is already at the end the key moves towards. */
+  private announceStep(moved: boolean, up: boolean): void {
+    const hover = this.hover;
+    if (!hover) return;
+    if (!moved) return this.say(up ? 'Already the outermost container.' : 'Already the exact part.');
+    const name = this.outlined()?.name ?? '';
+    this.say(hover.level > 0 ? `${name}, ${plural(hover.level, 'step')} out` : name);
+  }
+  private focusedTarget(): string | null {
+    const active = document.activeElement;
+    return active instanceof HTMLElement && this.marksLayer.contains(active) ? (active.dataset['fbTarget'] ?? null) : null;
+  }
+  /** Up widens the outline one container out, Down narrows it back, each stopping at its end. */
+  private step(by: 1 | -1): void {
+    const focused = this.focusedTarget();
+    const hover = this.hover;
+    // The outline shown is the one asked for last: the pointer's, or a keyboard target's while it keeps focus.
+    if (hover && (hover.target === undefined ? this.pointer !== null : hover.target === focused)) {
+      const level = clamp(hover.level + by, 0, hover.chain.length);
+      const moved = level !== hover.level;
+      hover.level = level;
+      this.announceStep(moved, by > 0);
+      if (moved) this.paintMarks();
+      // A canvas move is re-asking this target's containers: its answer keeps the level just chosen.
+      const stepping = this.stepping;
+      if (stepping && hover.target !== undefined && stepping.target === hover.target) stepping.level = level;
+      return;
+    }
+    if (focused === null) return;
+    // Presses while the target's containers are still being asked add up; the answer applies them all.
+    if (this.stepping?.target === focused) {
+      this.stepping.level = Math.max(0, this.stepping.level + by);
+      this.stepping.announce = true;
+      return;
+    }
+    if (by < 0) {
+      this.say('Already the exact part.');
+      return;
+    }
+    this.stepFrom(focused, 1, true);
   }
 
   // ---------- actions ----------
@@ -907,6 +1068,7 @@ export class CanvasFeedback {
     this.hoverPending = false;
     this.hoverAgain = null;
     this.requests.clear();
+    this.stepping = null;
     this.targets = [];
     this.askTargets();
     this.layout.clear();
@@ -1154,7 +1316,16 @@ export class CanvasFeedback {
       return true;
     }
     const typing = target?.closest('textarea, input:not([type=range]), select, [contenteditable]') !== null && target !== null;
-    if (typing || event.defaultPrevented || event.isComposing || event.repeat) return false;
+    if (typing || event.defaultPrevented || event.isComposing) return false;
+    const selecting = (this.tool === 'element' || this.tool === 'color') && this.editing === null;
+    if (selecting && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !target?.closest('[data-fb-mark]')) {
+      // The side panel keeps its arrows. Elsewhere they are taken even with nothing to step, so the page never
+      // scrolls under the tool.
+      if (this.aside.contains(target)) return false;
+      this.step(event.key === 'ArrowUp' ? 1 : -1);
+      return true;
+    }
+    if (event.repeat) return false;
     const letter = shortcutFromEvent(event);
     const assignments = shortcutAssignments();
     const tool = FEEDBACK_TOOLS.find((candidate) => assignments[candidate.id] === letter);
@@ -1167,6 +1338,16 @@ export class CanvasFeedback {
       return true;
     }
     if (event.ctrlKey || event.metaKey || event.altKey) return false;
+    if (event.key === 'Enter' && (this.tool === 'element' || this.tool === 'color') && this.hover?.target === undefined && this.pointer && !target?.matches('button, a')) {
+      const part = this.outlined();
+      const at = this.pointerAt();
+      if (!part || !at) return false;
+      // Until the outline is answered for where the pointer is now, the canvas answers for that point.
+      if (!this.settledHover()) this.request(this.tool, at.x, at.y);
+      else if (part.selector) this.request(this.tool, at.x, at.y, { selector: part.selector });
+      else this.say('Pick an element on the option, not the space around it.');
+      return true;
+    }
     if (event.key === 'Enter' && this.tool === 'pin' && !target?.matches('button, a')) {
       const box = this.canvas.getBoundingClientRect();
       this.request('pin', box.width / 2, box.height / 2);
@@ -1228,6 +1409,8 @@ export class CanvasFeedback {
           return;
         }
         const picked = this.targets.find((candidate) => candidate.key === d['fbTarget']);
+        const widened = this.hover?.target === d['fbTarget'] && this.hover.level > 0 ? this.outlined() : null;
+        if (picked && widened) return this.request(this.tool, picked.rect.left + picked.rect.width / 2, picked.rect.top + picked.rect.height / 2, { selector: widened.selector });
         if (picked) this.request(this.tool, picked.rect.left + picked.rect.width / 2, picked.rect.top + picked.rect.height / 2, { selector: picked.key });
         return;
       }
@@ -1334,8 +1517,37 @@ export class CanvasFeedback {
     root.addEventListener('pointermove', (event) => {
       if (!(this.tool === 'element' || this.tool === 'color') || !(event.target instanceof Element) || !event.target.closest('[data-fb-capture], [data-fb-target]')) return;
       const box = this.canvas.getBoundingClientRect();
+      // A move event where the pointer already is (a click sends one) asks nothing: the outline is for this point.
+      if (this.pointer?.clientX === event.clientX && this.pointer.clientY === event.clientY) return;
       this.pointer = { clientX: event.clientX, clientY: event.clientY };
-      this.hoverAt(event.clientX - box.left, event.clientY - box.top);
+      const x = event.clientX - box.left;
+      const y = event.clientY - box.top;
+      // Leaving a widened outline goes back to the exact part.
+      const hover = this.hover;
+      const widened = hover && hover.level > 0 && hover.target === undefined ? this.outlined() : null;
+      if (hover && widened && !within(widened.rect, x, y)) {
+        hover.level = 0;
+        this.paintMarks();
+      }
+      this.hoverAt(x, y);
+    });
+    // Tab to another target, or off the targets, leaves the outline stepped from the last one behind. Tab to a
+    // target while the pointer's outline shows: the arrows now step from the target.
+    root.addEventListener('focusin', (event) => {
+      const hover = this.hover;
+      if (!hover || this.refocusing || !(event.target instanceof HTMLElement)) return;
+      // Off the canvas (the toolbar, the panel) a target's stepped outline no longer belongs to anything focused.
+      if (!this.marksLayer.contains(event.target)) {
+        if (hover.target === undefined) return;
+        this.hover = null;
+        this.stepping = null;
+        this.paintMarks();
+        return;
+      }
+      const key = event.target.dataset['fbTarget'];
+      if (hover.target === undefined ? key === undefined : hover.target === key) return;
+      this.hover = null;
+      this.paintMarks();
     });
     root.addEventListener('pointerout', (event) => {
       const over = (el: EventTarget | null): boolean => el instanceof Element && el.closest('[data-fb-capture], [data-fb-target]') !== null;
@@ -1424,6 +1636,9 @@ export class CanvasFeedback {
   }
 }
 
+function within(rect: Rect, x: number, y: number): boolean {
+  return x >= rect.left && x <= rect.left + rect.width && y >= rect.top && y <= rect.top + rect.height;
+}
 function anchorOf(hit: Extract<CanvasHit, { x: number }>): Mark['anchor'] {
   return hit.selector && hit.ax !== undefined && hit.ay !== undefined ? { selector: hit.selector, ax: clamp(hit.ax, 0, 1), ay: clamp(hit.ay, 0, 1) } : undefined;
 }

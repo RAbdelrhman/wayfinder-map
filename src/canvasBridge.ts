@@ -252,6 +252,24 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
   };
   const rectOf = (rect: Rect): Rect => ({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
   const offset = (rect: Rect, by: Rect): Rect => ({ ...rect, left: rect.left + by.left, top: rect.top + by.top });
+  /**
+   * The containers around a picked element, innermost first, for stepping the outline out with the arrow keys.
+   * A wrapper with the same box as the entry before it is skipped, so each step visibly widens the outline.
+   */
+  const chainOf = (element: Element): { name: string; selector: string; rect: Rect }[] => {
+    const chain: { name: string; selector: string; rect: Rect }[] = [];
+    let last: Rect = element.getBoundingClientRect();
+    for (let node = element.parentElement; node && node !== document.body && node !== document.documentElement && chain.length < 12; node = node.parentElement) {
+      const box = node.getBoundingClientRect();
+      if (Math.abs(box.left - last.left) <= 1 && Math.abs(box.top - last.top) <= 1 && Math.abs(box.width - last.width) <= 1 && Math.abs(box.height - last.height) <= 1) continue;
+      // A container too deep to name by selector cannot be saved, so the outline never steps to it.
+      const selector = selectorOf(node);
+      if (selector === null) continue;
+      chain.push({ name: nameOf(node), selector, rect: rectOf(box) });
+      last = box;
+    }
+    return chain;
+  };
   const hitHere = (requestId: number, x: number, y: number, colors: boolean, selector?: string): void => {
     // A hit the viewer already named (a hover, a listed target) answers for that element, not whatever the point lands on.
     let exact: Element | null = null;
@@ -276,6 +294,7 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
       color: element ? colorOf(element) : null,
       rect: box ? rectOf(box) : null,
       ...(box && box.width > 0 && box.height > 0 ? { ax: (x - box.left) / box.width, ay: (y - box.top) / box.height } : {}),
+      ...(element ? { chain: chainOf(element) } : {}),
       ...(colors ? { palette: palette() } : {}),
     });
   };
@@ -395,7 +414,13 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
     const by = { left: box.left, top: box.top, width: 0, height: 0 };
     if (message['type'] === 'hit') {
       const rect = message['rect'] as Rect | null | undefined;
-      post({ ...message, ...(rect ? { rect: offset(rect, by) } : {}) });
+      const chain = Array.isArray(message['chain'])
+        ? (message['chain'] as ({ name: string; selector: string; rect: Rect | null } | null)[]).map((item) =>
+            // The viewer checks each entry; one without a box is passed on as it is, and drops the chain there.
+            item?.rect ? { name: item.name, selector: item.selector, rect: offset(item.rect, by) } : item,
+          )
+        : undefined;
+      post({ ...message, ...(rect ? { rect: offset(rect, by) } : {}), ...(chain ? { chain } : {}) });
     }
     if (message['type'] === 'targets' && Array.isArray(message['items'])) {
       const items = (message['items'] as { name: string; selector: string; rect: Rect }[]).map((item) => ({
