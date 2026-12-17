@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global document, getComputedStyle, requestAnimationFrame */
+/* global document, getComputedStyle, requestAnimationFrame, scrollX, scrollY */
 // Browser layout evidence, not a native or real-device test: installed Chrome drives the real canvas viewer and
 // bridge over a disposable fixture, and checks that the Select element tool outlines and saves exactly the element
 // under the pointer. Device scale factors are emulated. Never reads another worktree and needs no network.
@@ -79,6 +79,114 @@ const HOVERS = [
 ];
 // Edges where the outline switches between an element and what is around it: [inner, ...neighbours].
 const EDGES = [['#title', '#top'], ['#card-h', '#card', '#card-p'], ['#row1', '#rows'], ['#tap-title', '#tap', '#tap-sub']];
+
+/**
+ * #393: Up and Down step the outline out to the containers around the part and back, and a click or Enter saves
+ * what is outlined, inside the scaled phone presentation.
+ */
+async function checkStepping(page, presented, label) {
+  const boxOf = async (selector) => {
+    const box = await presented.locator(selector).boundingBox();
+    assert.ok(box, `${selector} has no box`);
+    return { left: box.x, top: box.y, width: box.width, height: box.height };
+  };
+  const shown = (selector) => page.evaluate((css) => {
+    const el = document.querySelector(css);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { left: r.left, top: r.top, width: r.width, height: r.height, name: el.textContent };
+  }, selector);
+  const same = (a, b) => !!a && !!b && ['left', 'top', 'width', 'height'].every(key => Math.abs(a[key] - b[key]) <= 1);
+  const show = (box) => box ? `${box.name ? `"${box.name}" ` : ''}${['left', 'top', 'width', 'height'].map(key => box[key].toFixed(2)).join(',')}` : 'nothing';
+  const settle = async (read, want, what) => {
+    let last;
+    for (const end = Date.now() + 3000; Date.now() < end; await page.waitForTimeout(25)) {
+      last = await read();
+      if (want(last)) return last;
+    }
+    assert.fail(`${label}: ${what}: got ${show(last)}`);
+  };
+  const outlined = async (selector, what) => {
+    const box = await boxOf(selector);
+    return settle(() => shown('.cf-hover'), (hover) => same(hover, box), `${what} should outline ${selector} ${show(box)}`);
+  };
+  const toolOn = async () => {
+    if (!(await page.locator('.cf-capture').count())) await page.locator('[data-fb-tool="element"]').first().click();
+    await page.locator('.cf-capture').waitFor();
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await page.waitForTimeout(50);
+  };
+  const saved = async (selector, what) => {
+    await settle(() => shown('.cf-el.is-open'), Boolean, `${what} should save a mark`);
+    await page.waitForTimeout(150);
+    const mark = await shown('.cf-el.is-open');
+    const want = await boxOf(selector);
+    assert.ok(same(mark, want), `${label}: ${what} saved ${show(mark)}, ${selector} is ${show(want)}`);
+    await page.locator('[data-fb-del]').first().click();
+    await settle(() => page.locator('.cf-el').count(), count => count === 0, `${what} mark should delete`);
+    await toolOn();
+  };
+  const scrolls = () => page.evaluate(() => [scrollX, scrollY, document.scrollingElement?.scrollTop ?? 0].join());
+  await toolOn();
+  const title = await boxOf('#row1-title');
+  const at = { x: title.left + title.width * 0.2, y: title.top + title.height / 2 };
+  const fromTitle = async () => {
+    await page.mouse.move(at.x, at.y);
+    await outlined('#row1-title', 'hover on the row title');
+    await page.locator('.cf-capture').focus();
+  };
+  const before = await scrolls();
+
+  // Up outlines the row, then the list; Down comes back; a click inside saves the widened row.
+  await fromTitle();
+  await page.keyboard.press('ArrowUp');
+  await outlined('#row1', 'Up from the title');
+  await page.keyboard.press('ArrowUp');
+  await outlined('#rows', 'Up again');
+  await page.keyboard.press('ArrowDown');
+  await outlined('#row1', 'Down from the list');
+  // A small move inside the widened outline keeps it.
+  await page.mouse.move(at.x + 3, at.y);
+  await page.waitForTimeout(150);
+  await outlined('#row1', 'a move inside the row');
+  await page.mouse.click(at.x + 3, at.y);
+  await saved('#row1', 'click on the widened row');
+
+  // Enter saves the outlined list; moving out of it goes back to the exact part.
+  await fromTitle();
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await outlined('#rows', 'Up twice');
+  await page.keyboard.press('Enter');
+  await saved('#rows', 'Enter on the widened list');
+  await fromTitle();
+  await page.keyboard.press('ArrowUp');
+  await outlined('#row1', 'Up before leaving');
+  const tap = await boxOf('#tap-title');
+  await page.mouse.move(tap.left + tap.width * 0.3, tap.top + tap.height / 2);
+  await outlined('#tap-title', 'moving out of the widened row');
+
+  // From a target reached with Tab: Up asks for its containers and outlines the list; Enter saves it.
+  await page.mouse.move(5, 5);
+  let reached = false;
+  await page.locator('.cf-capture').focus();
+  for (let i = 0; i < 80 && !reached; i++) {
+    await page.keyboard.press('Tab');
+    reached = await page.evaluate(() => document.activeElement?.getAttribute('data-fb-target') === '#row1');
+  }
+  assert.ok(reached, `${label}: Tab reaches the row target`);
+  await page.keyboard.press('ArrowUp');
+  await outlined('#rows', 'Up from the row target');
+  await page.keyboard.press('ArrowDown');
+  await outlined('#row1', 'Down back to the row target');
+  await page.keyboard.press('ArrowUp');
+  await outlined('#rows', 'Up again from the row target');
+  await page.keyboard.press('Enter');
+  await saved('#rows', 'Enter on the stepped row target');
+
+  assert.equal(await scrolls(), before, `${label}: the arrows must not scroll the page`);
+  console.log(`${label}: arrow stepping out and back, click and Enter on a widened outline, and Tab stepping passed.`);
+}
 
 let browser;
 let server;
@@ -290,6 +398,8 @@ try {
       await outlined(await boxOf('#sheet'), 'sheet', 'Share map');
       await presented.locator('#backdrop').evaluate(el => { el.hidden = true; });
     }
+
+    await checkStepping(page, presented, `Scale ${String(scale)}, phone presentation`);
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log(`Scale ${String(scale)}: ${String(HOVERS.length)} structures outlined and saved, ${String(edgeClicks)} edge clicks, straddle, Enter, inner scroll and backdrop passed.`);

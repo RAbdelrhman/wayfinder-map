@@ -109,9 +109,32 @@ function readHit(value: Record<string, unknown>): CanvasMessage | null {
             Array.isArray(entry) && typeof entry[0] === 'string' && HEX_COLOR.test(entry[0]) && typeof entry[1] === 'string' && entry[1].length <= 200,
         )
       : undefined;
-  const { ax, ay } = value;
+  const { ax, ay, chain } = value;
   const anchor = finite(ax) && finite(ay) ? { ax, ay } : {};
-  return { wf: 1, type: 'hit', requestId, x, y, name, selector, color, rect, ...anchor, ...(colors ? { palette: colors } : {}) };
+  // The containers around the element. A malformed chain is dropped; the hit still stands.
+  const containers =
+    Array.isArray(chain) &&
+    chain.length <= 12 &&
+    chain.every(
+      (item: unknown) =>
+        record(item) && typeof item['name'] === 'string' && item['name'].length <= 200 && typeof item['selector'] === 'string' && item['selector'].length <= 2000 && isRect(item['rect']),
+    )
+      ? (chain as { name: string; selector: string; rect: CanvasRect }[]).map((item) => ({ name: item.name, selector: item.selector, rect: item.rect }))
+      : undefined;
+  return {
+    wf: 1,
+    type: 'hit',
+    requestId,
+    x,
+    y,
+    name,
+    selector,
+    color,
+    rect,
+    ...anchor,
+    ...(containers ? { chain: containers } : {}),
+    ...(colors ? { palette: colors } : {}),
+  };
 }
 
 export function readCanvasMessage(value: unknown): CanvasMessage | null {

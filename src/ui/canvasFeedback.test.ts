@@ -390,7 +390,7 @@ describe('verifier findings on #213', () => {
     const view = mount({ size: 'pane' });
     view.click('[data-fb-tool="element"]');
     expect(view.send).toHaveBeenCalledWith({ type: 'targets' });
-    expect(view.$('.cf-hint')!.textContent).toBe('Hover or Tab to an element, then click or press Enter. Esc stops.');
+    expect(view.$('.cf-hint')!.textContent).toMatch(/^Hover or Tab to an element, then click or press Enter\. Esc stops\.↑↓/);
     view.$<HTMLElement>('[data-fb-capture]')!.focus();
     const layout = (): void => view.feedback.onLayout([], { left: 0, top: 0, width: 800, height: 600 });
     layout();
@@ -695,6 +695,157 @@ describe('the element picker saves what the hover outlined', () => {
     expect(view.$('.cf-hover')!.textContent).toBe('Cancel');
     clickAt(view, 100, 80);
     expect(hitTests(view).at(-1)).toMatchObject({ x: 100, y: 80, selector: '#cancel' });
+  });
+});
+
+describe('arrow keys step the outline out to its containers and back (#393)', () => {
+  const hitTests = (view: ReturnType<typeof mount>): Record<string, unknown>[] =>
+    view.send.mock.calls.map(([message]) => message).filter((message) => message['type'] === 'hitTest');
+  const move = (view: ReturnType<typeof mount>, x: number, y: number): void => {
+    view.$('[data-fb-capture]')!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y }));
+  };
+  const clickAt = (view: ReturnType<typeof mount>, x: number, y: number): void => {
+    view.$('[data-fb-capture]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX: x, clientY: y }));
+  };
+  const title = { name: 'Alpha map', selector: '#row1-title', rect: { left: 90, top: 70, width: 60, height: 20 } };
+  const row = { name: 'Alpha map 3 tickets', selector: '#row1', rect: { left: 80, top: 60, width: 200, height: 50 } };
+  const list = { name: 'Recent maps', selector: '#rows', rect: { left: 70, top: 50, width: 300, height: 200 } };
+  const shown = (view: ReturnType<typeof mount>): string | null => view.$('.cf-hover')?.textContent ?? null;
+  function hovered(tool: 'element' | 'color' = 'element') {
+    const view = mount({});
+    view.click(`[data-fb-tool="${tool}"]`);
+    view.$<HTMLElement>('[data-fb-capture]')!.focus();
+    move(view, 100, 80);
+    answer(view, { ...title, chain: [row, list] });
+    expect(shown(view)).toBe('Alpha map');
+    view.send.mockClear();
+    return view;
+  }
+  const press = (view: ReturnType<typeof mount>, key: string): boolean => view.key(key, document.activeElement ?? document.body);
+
+  it('widens with Up and narrows with Down, one container a step, stopping at each end', () => {
+    const view = hovered();
+    expect(press(view, 'ArrowUp')).toBe(true);
+    expect(shown(view)).toBe('Alpha map 3 tickets');
+    expect(view.$<HTMLElement>('.cf-hover')!.style.width).toBe('200px');
+    expect(press(view, 'ArrowUp')).toBe(true);
+    expect(shown(view)).toBe('Recent maps');
+    // At the outermost container Up is still taken, so the page never scrolls, and says so.
+    expect(press(view, 'ArrowUp')).toBe(true);
+    expect(shown(view)).toBe('Recent maps');
+    expect(view.$('.cf-live')!.textContent).toBe('Already the outermost container.');
+    expect(press(view, 'ArrowDown')).toBe(true);
+    expect(shown(view)).toBe('Alpha map 3 tickets');
+    expect(press(view, 'ArrowDown')).toBe(true);
+    expect(press(view, 'ArrowDown')).toBe(true);
+    expect(shown(view)).toBe('Alpha map');
+    expect(view.$('.cf-live')!.textContent).toBe('Already the exact part.');
+    // Stepping only repaints: it asks the canvas nothing.
+    expect(hitTests(view)).toHaveLength(0);
+  });
+
+  it('saves the widened container by its selector, with a click inside it or Enter', () => {
+    const view = hovered();
+    press(view, 'ArrowUp');
+    clickAt(view, 250, 100);
+    expect(hitTests(view)).toEqual([expect.objectContaining({ x: 250, y: 100, selector: '#row1' })]);
+    answer(view, { ...row, chain: [list] });
+    expect(view.$('.cf-pop b')!.textContent).toBe('Element 1 · Alpha map 3 tickets');
+
+    const keyed = hovered();
+    press(keyed, 'ArrowUp');
+    press(keyed, 'ArrowUp');
+    expect(press(keyed, 'Enter')).toBe(true);
+    expect(hitTests(keyed)).toEqual([expect.objectContaining({ x: 100, y: 80, selector: '#rows' })]);
+  });
+
+  it('reads the colour of the container the colour picker saves', () => {
+    const view = hovered('color');
+    press(view, 'ArrowUp');
+    clickAt(view, 100, 80);
+    expect(hitTests(view)).toEqual([expect.objectContaining({ selector: '#row1', palette: true })]);
+  });
+
+  it('holds the widened outline while the pointer stays inside it, and resets outside it or over another part', () => {
+    const view = hovered();
+    press(view, 'ArrowUp');
+    move(view, 101, 81);
+    expect(shown(view)).toBe('Alpha map 3 tickets');
+    answer(view, { ...title, chain: [row, list] });
+    expect(shown(view)).toBe('Alpha map 3 tickets');
+    // Another exact part, even inside the row, is a new outline.
+    move(view, 100, 100);
+    answer(view, { name: '3 tickets', selector: '#row1-meta', rect: { left: 90, top: 92, width: 60, height: 16 }, chain: [row, list] });
+    expect(shown(view)).toBe('3 tickets');
+    // Out of the widened outline: straight back to the exact part, before the canvas answers.
+    press(view, 'ArrowUp');
+    expect(shown(view)).toBe('Alpha map 3 tickets');
+    move(view, 400, 400);
+    expect(shown(view)).toBe('3 tickets');
+  });
+
+  it('steps from a keyboard target by asking for its containers, and Enter saves the outlined one', () => {
+    const view = mount({});
+    view.click('[data-fb-tool="element"]');
+    view.feedback.onTargets([{ name: 'Alpha map', selector: '#row1-title', rect: title.rect }]);
+    view.$<HTMLElement>('[data-fb-target="#row1-title"]')!.focus();
+    view.send.mockClear();
+    // Down at the exact part has nowhere to go and asks nothing.
+    expect(press(view, 'ArrowDown')).toBe(true);
+    expect(hitTests(view)).toHaveLength(0);
+    expect(press(view, 'ArrowUp')).toBe(true);
+    expect(hitTests(view)).toEqual([expect.objectContaining({ x: 120, y: 80, selector: '#row1-title' })]);
+    answer(view, { ...title, chain: [row, list] });
+    expect(shown(view)).toBe('Alpha map 3 tickets');
+    expect(document.activeElement?.getAttribute('data-fb-target')).toBe('#row1-title');
+    press(view, 'ArrowUp');
+    expect(shown(view)).toBe('Recent maps');
+    view.send.mockClear();
+    // Enter presses the focused target; it saves what is outlined.
+    view.click('[data-fb-target="#row1-title"]');
+    expect(hitTests(view)).toEqual([expect.objectContaining({ selector: '#rows' })]);
+  });
+
+  it('drops a target’s stepped outline when focus moves on', () => {
+    const view = mount({});
+    view.click('[data-fb-tool="element"]');
+    view.feedback.onTargets([
+      { name: 'Alpha map', selector: '#row1-title', rect: title.rect },
+      { name: 'Recent maps', selector: '#rows', rect: list.rect },
+    ]);
+    view.$<HTMLElement>('[data-fb-target="#row1-title"]')!.focus();
+    press(view, 'ArrowUp');
+    answer(view, { ...title, chain: [row, list] });
+    expect(shown(view)).toBe('Alpha map 3 tickets');
+    view.$<HTMLElement>('[data-fb-target="#rows"]')!.focus();
+    expect(shown(view)).toBeNull();
+  });
+
+  it('leaves arrows alone with no element or colour tool, and still moves a focused pin', () => {
+    const off = mount({});
+    expect(off.key('ArrowUp')).toBe(false);
+    expect(off.key('ArrowDown')).toBe(false);
+
+    const view = mount({});
+    view.click('[data-fb-tool="pin"]');
+    view.$<HTMLElement>('[data-fb-capture]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    answer(view, { x: 0.5, y: 0.5 });
+    view.click('[data-fb-act="done"]');
+    view.feedback.onLayout([{ id: 1, rect: { left: 10, top: 50, width: 0, height: 0 } }], { left: 0, top: 0, width: 800, height: 600 });
+    const pin = view.$<HTMLElement>('.cf-pin')!;
+    view.send.mockClear();
+    expect(view.key('ArrowUp', pin)).toBe(true);
+    expect(view.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'marks', marks: [expect.objectContaining({ id: 1, y: 0.49 })] }));
+  });
+
+  it('shows the Up and Down key caps on the hint, named for screen readers, with no new sentence', () => {
+    const view = mount({});
+    view.click('[data-fb-tool="element"]');
+    const hint = view.$('.cf-hint')!;
+    expect([...hint.querySelectorAll('kbd')].map((kbd) => kbd.textContent)).toEqual(['Esc', '↑', '↓']);
+    expect(hint.querySelector('.sr-only')!.textContent).toBe('Up and Down arrows widen the outline to the container around it and narrow it back.');
+    view.click('[data-fb-tool="color"]');
+    expect([...view.$('.cf-hint')!.querySelectorAll('kbd')].map((kbd) => kbd.textContent)).toEqual(['Esc', '↑', '↓']);
   });
 });
 
