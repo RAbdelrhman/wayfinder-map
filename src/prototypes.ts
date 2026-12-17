@@ -19,7 +19,7 @@ export const PROTOTYPE_SNAPSHOT_FILE = 'prototype-snapshot.html';
 /** Where the page serves a file off a prototype branch. */
 export const PROTOTYPE_ROUTE = '/proto/';
 /** Bump when the injected bridge or served engine adaptation changes. */
-export const PROTOTYPE_HOST_VERSION = 'viewer-17';
+export const PROTOTYPE_HOST_VERSION = 'viewer-18';
 
 /** The ticket a prototype branch belongs to, or null when the name does not follow the convention. */
 
@@ -122,6 +122,14 @@ export function parsePrototypeFilePath(pathname: string): { repo: string; branch
   } catch {
     return null;
   }
+}
+
+/** An old viewer URL pins the board revision, not the cached copy of the injected bridge. */
+export function currentCanvasRendition(url: string): string {
+  const end = url.search(/[?#]/);
+  const parsed = parsePrototypeFilePath(end < 0 ? url : url.slice(0, end));
+  if (!parsed?.renderVersion || parsed.renderVersion === PROTOTYPE_HOST_VERSION) return url;
+  return prototypeFileUrl(parsed.repo, parsed.branch, parsed.file, parsed.sha) + (end < 0 ? '' : url.slice(end));
 }
 
 /** Where a repository keeps screenshots of its prototype variants, on its default branch (#81). */

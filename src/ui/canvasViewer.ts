@@ -1,7 +1,7 @@
 import { normalizeShortcut, shortcutAssignments, SHORTCUTS_CHANGED, SHORTCUTS_KEY } from '../canvasShortcuts.js';
 import { mountCanvasSettings } from './canvasSettings.js';
 import { setTrustedHtml, insertTrustedHtml } from './trustedHtml.js';
-import { isPictureUrl, prototypeAssetRepo, parsePrototypeFilePath, prototypeFileUrl } from '../prototypes.js';
+import { currentCanvasRendition, isPictureUrl, prototypeAssetRepo, parsePrototypeFilePath, prototypeFileUrl } from '../prototypes.js';
 import { canvasSize, isCanvasSize } from './canvasPreference.js';
 import type { CanvasSize } from './canvasPreference.js';
 import { escapeHtml } from './markdown.js';
@@ -247,7 +247,7 @@ export function readCanvasRoute(value: unknown, origin: string): CanvasRoute | n
           .map((v) => ({ id: v.id, name: v.name }))
       : [];
     return {
-      url: url.pathname + url.search + url.hash,
+      url: currentCanvasRendition(url.pathname + url.search + url.hash),
       title: value['title'],
       github: github.href,
       file: value['file'],
@@ -1102,7 +1102,7 @@ export function mountCanvasViewer(
     }
   }
   // A copied/reloaded viewer URL waits for its real originating tile to load.
-  const requested = new URL(location.href).searchParams.get('canvas');
+  const requested = currentCanvasRendition(new URL(location.href).searchParams.get('canvas') ?? '');
   if (requested && !pinnedTarget) {
     const observer = new MutationObserver(() => {
       const target = [...app.querySelectorAll<HTMLElement>('[data-canvas-url]')].find((el) => el.dataset['canvasUrl'] === requested);

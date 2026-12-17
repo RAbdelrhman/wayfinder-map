@@ -254,6 +254,50 @@ describe('wrapper hit tests and marks (#213)', () => {
     expect(page.sent('hit').at(-1)).toEqual({ wf: 1, type: 'hit', requestId: 2, miss: true });
   });
 
+  it('converts both ways through a fitted tablet, including steps, keyboard, pin anchors and wheel motion', () => {
+    const page = boot('<div id="present-view"><iframe id="present-frame" style="border:0"></iframe></div>');
+    const frame = document.querySelector<HTMLIFrameElement>('#present-frame')!;
+    const child = { postMessage: vi.fn() };
+    Object.defineProperties(frame, {
+      contentWindow: { value: child },
+      offsetWidth: { value: 800 },
+      offsetHeight: { value: 1228 },
+    });
+    const shown = { left: 100, top: 40, width: 500, height: 614 };
+    frame.getBoundingClientRect = () => new DOMRect(shown.left, shown.top, shown.width, shown.height);
+    document.elementFromPoint = () => frame;
+    const reply = (message: object): void => {
+      const event = new MessageEvent('message', { data: { wf: 1, ...message } });
+      Object.defineProperty(event, 'source', { value: child });
+      window.dispatchEvent(event);
+    };
+    page.from({ type: 'hitTest', requestId: 1, x: 160, y: 370, palette: true });
+    expect(child.postMessage).toHaveBeenLastCalledWith({ wf: 1, type: 'hitTest', requestId: 1, x: 96, y: 660, palette: true }, '*');
+    page.from({ type: 'scroll', x: 160, y: 370, dx: 5, dy: 32 });
+    expect(child.postMessage).toHaveBeenLastCalledWith({ wf: 1, type: 'scroll', x: 96, y: 660, dx: 8, dy: 64 }, '*');
+    const rect = { left: 80, top: 640, width: 128, height: 24 };
+    const expected = { left: 150, top: 360, width: 80, height: 12 };
+    const item = { rect, selector: '#item', name: 'Inspection' };
+    reply({ type: 'hit', requestId: 1, ...item, x: 0.12, y: 0.54, ax: 0.125, ay: 0.8,
+      chain: [{ ...item, selector: '#row', rect: { ...rect, left: 0, width: 800 } }] });
+    expect(page.sent('hit').at(-1)).toMatchObject({
+      rect: expected, x: 0.12, y: 0.54, ax: 0.125, ay: 0.8,
+      chain: [{ selector: '#row', rect: { ...expected, left: 100, width: 500 } }],
+    });
+    reply({ type: 'targets', items: [item] });
+    expect(page.sent('targets').at(-1)).toMatchObject({ items: [{ ...item, rect: expected }] });
+    const layout = { type: 'layout', marks: [{ id: 1, rect }, { id: 2, rect: { ...rect, width: 0, height: 0 } }, { id: 3, rect: null }] };
+    reply(layout);
+    expect(page.sent('layout').at(-1)).toMatchObject({ viewport: shown, marks: [
+      { id: 1, rect: expected }, { id: 2, rect: { ...expected, width: 0, height: 0 } }, { id: 3, rect: null },
+    ] });
+    // Actual size, with the frame scrolled partly out of view.
+    Object.assign(shown, { top: -150, width: 800, height: 1228 });
+    reply(layout);
+    expect(page.sent('layout').at(-1)).toMatchObject({ viewport: shown });
+    expect(page.sent('layout').at(-1)?.['marks']).toContainEqual({ id: 1, rect: { ...rect, left: 180, top: 490 } });
+  });
+
   it('lists the named elements on screen for keyboard selection', () => {
     const page = boot('<main><article><h3>Continue</h3><p>Text</p></article><button aria-label="Close">×</button><span>tiny</span></main>');
     for (const el of document.querySelectorAll('main *'))

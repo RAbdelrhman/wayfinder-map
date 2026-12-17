@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { PROTOTYPE_HOST_VERSION, PROTOTYPE_SNAPSHOT_FILE, canvasEntries, isHtml, isSelfContained, parsePrototypeFilePath, pickPreview, prototypeFileUrl, prototypePageUrl, prototypeTicketNumber, unlistedCanvasBoards } from './prototypes.js';
+import { PROTOTYPE_HOST_VERSION, PROTOTYPE_SNAPSHOT_FILE, canvasEntries, currentCanvasRendition, isHtml, isSelfContained, parsePrototypeFilePath, pickPreview, prototypeFileUrl, prototypePageUrl, prototypeTicketNumber, unlistedCanvasBoards } from './prototypes.js';
 
 it('addresses cached files by SHA and viewer rendition, keeping relative assets in that prefix', () => {
   const sha = 'a'.repeat(40);
@@ -19,13 +19,15 @@ it('keeps runtime page parameters out of the GitHub file path', () => {
   expect(parsePrototypeFilePath(parsed.pathname)?.file).toBe('variants/inbox.html');
 });
 
-it.each(['viewer-12', 'viewer-13', 'viewer-14', 'viewer-15', 'viewer-16'])('reads saved %s URLs without treating the cache version as a file directory', (version) => {
+it.each(['viewer-12', 'viewer-13', 'viewer-14', 'viewer-15', 'viewer-16', 'viewer-17'])('reads saved %s URLs without treating the cache version as a file directory', (version) => {
   const sha = 'a'.repeat(40);
   const prefix = '/proto/octo/one/prototype%2F207/';
   expect(parsePrototypeFilePath(`${prefix}${sha}/${version}/prototypes/canvas/index.html`)).toEqual({
     repo: 'octo/one', branch: 'prototype/207', sha, renderVersion: version, file: 'prototypes/canvas/index.html',
   });
   expect(parsePrototypeFilePath(`${prefix}${version}/index.html`)?.file).toBe(`${version}/index.html`);
+  expect(currentCanvasRendition(`${prefix}${sha}/${version}/index.html?v=2#A`)).toBe(`${prefix}${sha}/${PROTOTYPE_HOST_VERSION}/index.html?v=2#A`);
+  expect(currentCanvasRendition(`${prefix}${version}/index.html`)).toBe(`${prefix}${version}/index.html`);
 });
 
 describe('prototypeTicketNumber', () => {
