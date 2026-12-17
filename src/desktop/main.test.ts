@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => {
     install: vi.fn<() => Promise<void>>(),
     stopUpdates: vi.fn(),
     openExternal: vi.fn(),
+    setPermissionRequestHandler: vi.fn(),
     app: {
       isPackaged: false,
       setAppUserModelId: vi.fn(),
@@ -46,7 +47,7 @@ vi.mock('electron', () => ({
   Menu: { setApplicationMenu: vi.fn(), buildFromTemplate: vi.fn() },
   Notification: { isSupported: () => false },
   nativeImage: { createFromPath: () => mocks.image, createFromBuffer: () => mocks.image },
-  session: { defaultSession: { setPermissionRequestHandler: vi.fn() } },
+  session: { defaultSession: { setPermissionRequestHandler: mocks.setPermissionRequestHandler } },
   dialog: {},
   shell: { openExternal: mocks.openExternal },
 }));
@@ -68,6 +69,22 @@ vi.mock('./updater.js', () => ({
     });
   },
 }));
+
+// Runs before the quit test below, which stops the runtime and so revokes the app origin.
+it('grants the running app page clipboard write and nothing else', async () => {
+  await import('./main.js');
+  await vi.waitFor(() => expect(mocks.window.loadURL).toHaveBeenCalledWith('http://127.0.0.1:4479/'));
+  type Handler = (contents: unknown, permission: string, callback: (granted: boolean) => void, details: { isMainFrame: boolean; requestingUrl: string }) => void;
+  const handler = mocks.setPermissionRequestHandler.mock.calls[0]?.[0] as Handler;
+  const decide = (permission: string, details: { isMainFrame: boolean; requestingUrl: string }): boolean => {
+    let granted: boolean | undefined;
+    handler({}, permission, (value) => { granted = value; }, details);
+    return granted === true;
+  };
+  expect(decide('clipboard-sanitized-write', { isMainFrame: true, requestingUrl: 'http://127.0.0.1:4479/' })).toBe(true);
+  expect(decide('clipboard-sanitized-write', { isMainFrame: false, requestingUrl: 'http://127.0.0.1:4479/proto/octo/repo/prototype%2F1/index.html' })).toBe(false);
+  expect(decide('clipboard-read', { isMainFrame: true, requestingUrl: 'http://127.0.0.1:4479/' })).toBe(false);
+});
 
 it('keeps the desktop runtime and tray after installer refusal, then cleans them on Electron quit', async () => {
   await import('./main.js');
@@ -99,3 +116,4 @@ it('gives an unpackaged run its own app ID so it cannot take over the installed 
   await import('./main.js');
   expect(mocks.app.setAppUserModelId).toHaveBeenCalledWith('com.rabdelrhman.wayfinder.dev');
 });
+
