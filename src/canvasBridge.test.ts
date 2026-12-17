@@ -129,6 +129,50 @@ describe('sandboxed canvas bridge', () => {
     expect(theme).not.toHaveBeenCalled();
     void browser.happyDOM.abort();
   });
+  it('lets the option use Escape before forwarding an unused press to the viewer', () => {
+    const browser = new Window({ url: 'http://localhost/proto/o/r/prototype%2F392/variants/round3.html' });
+    const { document, location } = browser;
+    const parent = { postMessage: vi.fn() };
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.value = '418';
+    document.body.append(search);
+    runInNewContext(CANVAS_BRIDGE_SCRIPT, { window: browser, document, location, parent, Element: browser.Element, URL });
+    parent.postMessage.mockClear();
+    const escape = (): void => {
+      search.dispatchEvent(new browser.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    };
+    // The prototype can install its own document handler after the bridge has loaded.
+    document.addEventListener('keydown', (event) => {
+      event.preventDefault();
+      search.value = '';
+    }, { once: true });
+    escape();
+    expect(search.value).toBe('');
+    expect(parent.postMessage).not.toHaveBeenCalled();
+    search.addEventListener('keydown', (event) => event.stopPropagation(), { once: true });
+    escape();
+    expect(parent.postMessage).not.toHaveBeenCalled();
+    const dialog = document.createElement('dialog');
+    dialog.open = true;
+    document.body.append(dialog);
+    document.addEventListener('keydown', () => dialog.remove(), { once: true });
+    escape();
+    for (const id of ['present-view', 'pages-menu']) {
+      const element = document.createElement('div');
+      element.id = id;
+      document.body.append(element);
+      escape();
+      element.remove();
+    }
+    for (const flags of [{ isComposing: true }, { repeat: true }]) {
+      search.dispatchEvent(new browser.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, ...flags }));
+    }
+    expect(parent.postMessage).not.toHaveBeenCalled();
+    escape();
+    expect(parent.postMessage).toHaveBeenCalledExactlyOnceWith({ wf: 1, type: 'key', key: 'Escape' }, '*');
+    void browser.happyDOM.abort();
+  });
   it('distinguishes child Back from Forward and ignores spoofed document messages', () => {
     const listeners = new Map<string, (event: unknown) => void>();
     const parent = { postMessage: vi.fn() };
@@ -346,7 +390,6 @@ describe('sandboxed canvas bridge', () => {
   });
   it('validates the parent and known options; exposes no API operation', () => {
     const listeners = new Map<string, (event?: unknown) => void>();
-    const documentListeners = new Map<string, (event?: unknown) => void>();
     const parent = { postMessage: vi.fn() },
       replace = vi.fn();
     const window = {
@@ -361,7 +404,7 @@ describe('sandboxed canvas bridge', () => {
         readyState: 'loading',
         querySelector: () => null,
         querySelectorAll: () => [],
-        addEventListener: (name: string, fn: (event?: unknown) => void) => documentListeners.set(name, fn),
+        addEventListener: vi.fn(),
       },
       URL,
       Element: class {},
@@ -379,8 +422,6 @@ describe('sandboxed canvas bridge', () => {
     expect(replace).not.toHaveBeenCalled();
     listeners.get('message')?.({ source: parent, data: { wf: 1, type: 'go', page: 'p', option: 'B' } });
     expect(replace).toHaveBeenCalledWith('#p/B');
-    documentListeners.get('keydown')?.({ key: 'Escape' });
-    expect(parent.postMessage).toHaveBeenLastCalledWith({ wf: 1, type: 'key', key: 'Escape' }, '*');
     listeners.get('message')?.({ source: parent, data: { wf: 1, type: 'shortcuts', keys: ['P', 'E', 'C', 'N', 'F'] } });
     // The configured tool listener handles only valid, uncancelled input.
     listeners.get('keydown')?.({ key: 'e', defaultPrevented: false, target: null, preventDefault: vi.fn(), stopImmediatePropagation: vi.fn() });

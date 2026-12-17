@@ -506,19 +506,20 @@ function canvasBridge(normalize: typeof normalizeShortcut, fromEvent: typeof sho
     if (event.persisted) post({ type: 'document', id: documentId });
   });
   window.addEventListener('canvas:change', state);
-  document.addEventListener(
-    'keydown',
-    (event) => {
-      if (event.key !== 'Escape') return;
-      // The engine uses Escape first for its page menu and presentation mode.
-      if (document.querySelector('#present-view:not([hidden]), #pages-menu:not([hidden]), dialog[open]')) return;
-      post({ type: 'key', key: 'Escape' });
-    },
-    true,
-  );
+  // Let the option clear search or close its own menu first. Only an unused Escape bubbles
+  // past its document to the window. Remember open engine UI even if a handler hides it.
+  const localEscapes = new WeakSet<KeyboardEvent>();
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat || localEscapes.has(event)) return;
+    post({ type: 'key', key: 'Escape' });
+  });
   // #318: saved viewer assignments win over the engine's document-level commands.
   // Window capture runs first even when the engine registered its listener before this bridge.
   window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      if (document.querySelector('#present-view:not([hidden]), #pages-menu:not([hidden]), dialog[open]')) localEscapes.add(event);
+      return;
+    }
     const key = fromEvent(event, true);
     if (!toolsConfigured || !key || !toolKeys.includes(key) || event.defaultPrevented) return;
     if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')) return;
