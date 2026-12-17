@@ -86,6 +86,10 @@ export interface T3Thread {
   deletedAt: string | null;
   /** Issues linked to the thread in T3 Code (protocol 2). Older servers and threads leave it out. */
   issues?: unknown;
+  /** When T3 Code archived the thread (protocol 2). An archived thread stays for its settings, never as a destination. */
+  archivedAt?: string | null;
+  /** Set by `snapshot()` on threads from the shell's archived list, whether or not they carry an archivedAt. */
+  archived?: true;
 }
 
 export interface T3Snapshot {
@@ -164,7 +168,10 @@ export class T3Api {
       }
       return {
         projects: shell.projects.map((project) => ({ ...project, deletedAt: project.deletedAt ?? null })),
-        threads: [...shell.threads, ...(shell.archivedThreads ?? [])].map((thread) => ({ ...thread, deletedAt: thread.deletedAt ?? null })),
+        threads: [
+          ...shell.threads.map((thread) => ({ ...thread, deletedAt: thread.deletedAt ?? null })),
+          ...(shell.archivedThreads ?? []).map((thread) => ({ ...thread, deletedAt: thread.deletedAt ?? null, archived: true as const })),
+        ],
       };
     }
     return this.request('/api/orchestration/snapshot') as Promise<T3Snapshot>;
@@ -476,7 +483,8 @@ function linksIssue(issue: unknown, repo: string, ticketNumber: number): boolean
 export function linkedIssueThread(snapshot: T3Snapshot, repo: string, ticketNumber: number): string | null {
   const ids = new Set<string>();
   for (const thread of snapshot.threads) {
-    if (thread.deletedAt !== null || typeof thread.id !== 'string' || !Array.isArray(thread.issues)) continue;
+    // A deleted or archived thread is never a destination, and never makes a live match ambiguous.
+    if (thread.deletedAt !== null || thread.archived === true || (thread.archivedAt ?? null) !== null || typeof thread.id !== 'string' || !Array.isArray(thread.issues)) continue;
     if (thread.issues.some((issue) => linksIssue(issue, repo, ticketNumber))) ids.add(thread.id);
   }
   const [only] = ids;

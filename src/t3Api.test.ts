@@ -355,8 +355,21 @@ describe('the thread an issue is linked to in T3 Code', () => {
     expect(linkedIssueThread(snapshot(thread('t1', [link('o/r', '1')]), thread('t2', [link('o/r', '1')])), 'o/r', 1)).toBeNull();
     // A deleted thread is not a destination, and does not make a live one ambiguous.
     expect(linkedIssueThread(snapshot(thread('t1', [link('o/r', '1')], '2026-12-17T01:00:00Z'), thread('t2', [link('o/r', '1')])), 'o/r', 1)).toBe('t2');
+    // Nor is an archived one, whether the shell lists it apart or marks it archived among the live ones.
+    expect(linkedIssueThread(snapshot({ ...thread('t1', [link('o/r', '1')]), archivedAt: '2026-12-17T01:00:00Z' } as T3Thread, thread('t2', [link('o/r', '1')])), 'o/r', 1)).toBe('t2');
     for (const odd of [link('o/r', '12'), link('o/r', '1', { tracker: 'linear' }), link('o/r', '1', { host: 'ghe.example' }), link('o/r2', '1'), 'o/r#1', null]) {
       expect(linkedIssueThread(snapshot(thread('t1', [odd])), 'o/r', 1)).toBeNull();
     }
+  });
+
+  it('never picks a thread from the v2 shell’s archived list, which keeps no archivedAt of its own here', async () => {
+    const api = new T3Api('http://127.0.0.1:3773', { exe: 't3', script: 'server.mjs' });
+    vi.spyOn(api, 'environment').mockResolvedValue({ orchestrationProtocolVersion: 2 });
+    const live = thread('live', [link('o/r', '1')]);
+    const archived = thread('old', [link('o/r', '1')]);
+    vi.spyOn(api, 'shell').mockResolvedValueOnce({ projects: [], threads: [live], archivedThreads: [archived] })
+      .mockResolvedValueOnce({ projects: [], threads: [], archivedThreads: [archived] });
+    expect(linkedIssueThread(await api.snapshot(), 'o/r', 1)).toBe('live');
+    expect(linkedIssueThread(await api.snapshot(), 'o/r', 1)).toBeNull();
   });
 });
