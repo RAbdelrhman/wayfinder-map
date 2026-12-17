@@ -62,6 +62,8 @@ export interface FeedbackHost {
   /** Repaint the toolbar, which asks `toolbarParts` again. */
   repaintToolbar(): void;
   post?: (url: string, body: unknown) => Promise<unknown>;
+  /** False where the page cannot select a T3 Code thread (the canvas embedded in a conversation): no Open T3 Code thread. */
+  opensThreads?: boolean;
 }
 
 interface Mark extends CanvasMark {
@@ -404,7 +406,7 @@ export class CanvasFeedback {
     if (send.state === 'sending')
       return shell(false, `Posted to ${where}`, `<span>Sending the link to your T3 Code thread for ${ticket}…</span>${quote('Sends')}`, `${view}<button type="button" class="primary cf-sm" data-fb-act="bar-send" disabled aria-busy="true">${SPIN}Sending…</button>`);
     if (send.state === 'sent')
-      return shell(false, `Posted to ${where} · sent to T3 Code`, `<span>Your T3 Code thread for ${ticket} has the link, and the agent is reading it. Continue there.</span>`, `${view}<button type="button" class="primary cf-sm" ${send.handOffId === null ? 'data-fb-act="bar-open"' : `data-open-handoff="${escapeHtml(send.handOffId)}"`}>${icon(PLAY)}Open T3 Code thread</button>`);
+      return shell(false, `Posted to ${where} · sent to T3 Code`, `<span>Your T3 Code thread for ${ticket} has the link, and the agent is reading it. Continue there.</span>`, this.host.opensThreads === false ? view : `${view}<button type="button" class="primary cf-sm" ${send.handOffId === null ? 'data-fb-act="bar-open"' : `data-open-handoff="${escapeHtml(send.handOffId)}"`}>${icon(PLAY)}Open T3 Code thread</button>`);
     if (send.state === 'failed')
       return shell(true, `Posted to ${where} · not sent to T3 Code`, `<span>${escapeHtml(send.reason)} The notes are safe on GitHub.</span>${quote('Sends')}`, `${copy}<button type="button" class="ghost cf-sm" data-fb-act="bar-send">${icon(REFRESH)}Try sending again</button>`);
     return shell(false, `Posted to ${where}`, `<span>${T3_NEXT} Send the link so the agent picks up these notes.</span>${quote('Sends')}`, `${view}<button type="button" class="primary cf-sm" data-fb-act="bar-send">${icon(FEEDBACK_ICONS.send)}Send to T3 Code</button>`);

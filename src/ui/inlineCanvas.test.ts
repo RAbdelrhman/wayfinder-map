@@ -46,6 +46,23 @@ describe('trusted inline feedback controls', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('Posted to GitHub · #42'));
     expect(view.call).toHaveBeenCalledOnce();
   });
+  it.each([['a tracked', { handOffId: 'h-42' }], ['a linked', { handOffId: null, linkedThread: true }]] as const)('sends to %s thread, and offers no Open T3 Code thread, which an embedded canvas cannot do', async (_kind, found) => {
+    const view = mount();
+    view.click('[data-fb-tool="note"]');
+    const field = document.querySelector<HTMLTextAreaElement>('#vw-feedback [data-fb-note]')!;
+    field.value = 'Send me';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    view.click('[data-fb-act="panel-review"]');
+    view.call.mockResolvedValueOnce({ url: 'https://github.com/octo/repo/issues/42#issuecomment-123', ...found });
+    view.click('[data-fb-act="post"]');
+    await vi.waitFor(() => expect(document.querySelector('[data-fb-act="bar-send"]')).not.toBeNull());
+    view.call.mockResolvedValueOnce({ sent: true, handOffId: found.handOffId });
+    view.click('[data-fb-act="bar-send"]');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('sent to T3 Code'));
+    expect(view.call).toHaveBeenLastCalledWith('notify_canvas_thread', { session: session.id, url: 'https://github.com/octo/repo/issues/42#issuecomment-123' });
+    expect(document.querySelector('[data-fb-act="bar-open"], [data-open-handoff]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Open T3 Code thread');
+  });
   it('ignores forged tool calls from prototypes and state messages from unrelated windows', () => {
     const view = mount();
     view.message({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'post_canvas_feedback', arguments: { session: session.id } } });
