@@ -8,7 +8,7 @@ import { startWayfinder } from '../runtime.js';
 import type { WayfinderRuntime } from '../runtime.js';
 import { startServer } from '../server.js';
 import { AUTO_UPDATE_ENABLED } from '../version.js';
-import { DESKTOP_PORT, DesktopLifecycle, isAppPageUrl, isInternalUrl, isSafeExternalUrl, startOnStablePort } from './lifecycle.js';
+import { DESKTOP_PORT, DesktopLifecycle, allowsPermissionRequest, isAppPageUrl, isInternalUrl, isSafeExternalUrl, startOnStablePort } from './lifecycle.js';
 import { startAutoUpdates } from './updater.js';
 import type { DesktopUpdaterHandle } from './updater.js';
 import { shouldEnableUpdates } from './updaterPolicy.js';
@@ -340,7 +340,9 @@ if (!primaryInstance) {
   app.on('window-all-closed', () => undefined);
   void app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
-    session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+      callback(allowsPermissionRequest(permission, details, runtimeOrigin));
+    });
     mainWindow = createWindow();
     tray = createTray();
     updateTray();
