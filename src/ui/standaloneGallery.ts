@@ -6,6 +6,7 @@ import { paintIcons, repoIconHtml } from './chrome.js';
 import { relativeTimeLabel } from './homeView.js';
 import { escapeHtml } from './markdown.js';
 import { fitPrototypeThumbs, prototypePreviewHtml } from './prototypeTile.js';
+import { nextTabIndex } from './tabs.js';
 import { setTrustedHtml } from './trustedHtml.js';
 
 export interface GalleryState {
@@ -111,6 +112,75 @@ export function galleryCard(c: StandaloneCanvas): string {
     <dl><div><dt>Notes go to</dt><dd>${target(c, true)}</dd></div><div><dt>Board</dt><dd>${board}</dd></div><div><dt>Updated</dt><dd>${c.updatedAt ? escapeHtml(relativeTimeLabel(c.updatedAt)) : 'Unknown'}</dd></div></dl></div></article>`;
 }
 
+function groupMenu(): string {
+  const option = (value: string, label: string, glyph: string): string =>
+    `<button type="button" class="menu-item" role="menuitemradio" tabindex="-1" value="${value}">${icon(glyph)}<span class="grow">${label}</span>${icon('check')}</button>`;
+  return `<div class="menu-anchor standalone-group">
+    <button type="button" class="standalone-group-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="standalone-group-menu">
+      Group by <strong></strong>${icon('chevron')}
+    </button>
+    <div class="menu" id="standalone-group-menu" role="menu" aria-label="Group by" hidden>
+      ${option('repo', 'Repository', 'repo')}${option('latest', 'Latest', 'clock')}
+    </div>
+  </div>`;
+}
+
+/** Keep the checked choice separate from the item being explored with the arrow keys. */
+function mountGroupMenu(root: HTMLElement, initial: string | null, change: () => void): HTMLButtonElement {
+  const anchor = root.querySelector<HTMLElement>('.standalone-group')!;
+  const trigger = anchor.querySelector<HTMLButtonElement>('.standalone-group-trigger')!;
+  const menu = anchor.querySelector<HTMLElement>('[role="menu"]')!;
+  const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+
+  function select(item: HTMLButtonElement): void {
+    trigger.value = item.value;
+    trigger.querySelector('strong')!.textContent = item.textContent;
+    for (const choice of items) choice.setAttribute('aria-checked', String(choice === item));
+  }
+  function open(item = items.find(choice => choice.value === trigger.value)): void {
+    trigger.setAttribute('aria-expanded', 'true');
+    menu.hidden = false;
+    item?.focus();
+  }
+  function close(restoreFocus: boolean): void {
+    trigger.setAttribute('aria-expanded', 'false');
+    menu.hidden = true;
+    if (restoreFocus) trigger.focus();
+  }
+
+  select(items.find(item => item.value === (initial === 'repo' ? 'repo' : 'latest'))!);
+  trigger.addEventListener('click', () => menu.hidden ? open() : close(true));
+  for (const item of items) {
+    item.addEventListener('click', () => {
+      const changed = trigger.value !== item.value;
+      select(item);
+      close(true);
+      if (changed) change();
+    });
+  }
+  anchor.addEventListener('focusout', event => {
+    if (!(event.relatedTarget instanceof Node && anchor.contains(event.relatedTarget))) close(false);
+  });
+  anchor.addEventListener('keydown', event => {
+    if (event.target === trigger && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      open(event.key === 'ArrowDown' ? items[0] : items.at(-1));
+    } else if (!menu.hidden && event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+    } else if (!menu.hidden && event.key === 'Tab') {
+      close(true);
+    } else if (event.target instanceof HTMLButtonElement && menu.contains(event.target)) {
+      const index = nextTabIndex(event.key, items.indexOf(event.target), items.length);
+      if (index === null) return;
+      event.preventDefault();
+      items[index]?.focus();
+    }
+  });
+  return trigger;
+}
+
 /** Keep the search box mounted while filtering or refreshing, including when the viewer returns focus. */
 export function mountGallery(root: HTMLElement, scope: string | null): (state: GalleryState) => void {
   let state: GalleryState = { items: [], loading: true, failures: [] };
@@ -118,19 +188,18 @@ export function mountGallery(root: HTMLElement, scope: string | null): (state: G
     : `${icon('beaker')}<div><h1>Prototypes</h1><p>Canvases that belong to no map, across your repositories.`;
   setTrustedHtml(root, `<div class="sheet standalone-gallery"><div class="wf-head">${heading} Map prototypes stay on each map’s Prototypes view.</p></div></div>
     <div class="standalone-controls"><label>${icon('lens')}<input type="search" aria-label="Search prototypes by title, repository or issue number" placeholder="Search by title, repository or issue number" autocomplete="off" spellcheck="false" aria-describedby="standalone-count"><kbd aria-hidden="true">/</kbd></label>
-    <label>Group by <select aria-label="Group by"><option value="repo">Repository</option><option value="latest" selected>Latest</option></select></label></div>
+    ${groupMenu()}</div>
     <p id="standalone-count" role="status"></p><div class="standalone-results"></div></div>`);
   paintIcons(root);
   const search = root.querySelector('input')!;
-  const select = root.querySelector('select')!;
   const results = root.querySelector<HTMLElement>('.standalone-results')!;
   const status = root.querySelector<HTMLElement>('#standalone-count')!;
   const params = new URLSearchParams(location.search);
   search.value = params.get('q') ?? '';
-  select.value = params.get('group') === 'repo' ? 'repo' : 'latest';
+  const group = mountGroupMenu(root, params.get('group'), change);
   function render(): void {
     const list = findCanvases(state.items, scope, search.value);
-    const grouped = select.value === 'repo';
+    const grouped = group.value === 'repo';
     const total = findCanvases(state.items, scope, '').length;
     const found = list.length === total ? String(total) : `${String(list.length)} of ${String(total)}`;
     status.textContent = state.loading ? 'Loading prototypes…' : `${found} prototype${total === 1 ? '' : 's'} · ${grouped ? 'by repository, newest first in each' : 'newest first'}`;
@@ -145,12 +214,11 @@ export function mountGallery(root: HTMLElement, scope: string | null): (state: G
   function change(): void {
     const url = new URL(location.href);
     if (search.value) url.searchParams.set('q', search.value); else url.searchParams.delete('q');
-    if (select.value === 'repo') url.searchParams.set('group', 'repo'); else url.searchParams.delete('group');
+    if (group.value === 'repo') url.searchParams.set('group', 'repo'); else url.searchParams.delete('group');
     history.replaceState(history.state, '', url);
     render();
   }
   search.addEventListener('input', change);
-  select.addEventListener('change', change);
   results.addEventListener('click', event => {
     if (event.target instanceof Element && event.target.closest('[data-clear-search]')) {
       search.value = '';
@@ -159,8 +227,9 @@ export function mountGallery(root: HTMLElement, scope: string | null): (state: G
     }
   });
   document.addEventListener('keydown', event => {
-    if (event.key !== '/' || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey ||
-        document.querySelector('dialog[open], #canvas-viewer:not([hidden])') ||
+    // A preloaded canvas has a layout but stays inert until it opens.
+    if (event.key !== '/' || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || !search.isConnected ||
+        document.querySelector('dialog[open], #canvas-viewer:not([hidden]):not([inert])') ||
         (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]'))) return;
     event.preventDefault();
     search.focus();
