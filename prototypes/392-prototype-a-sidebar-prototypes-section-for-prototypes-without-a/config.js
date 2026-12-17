@@ -2,6 +2,7 @@ const SB = 'variants/sidebar.html';
 const FB = 'variants/feedback.html';
 const DESK = { width: 1280, height: 800, boardWidth: 560 };
 const SMALL = { width: 1280, height: 800, boardWidth: 380 };
+const R2 = 'variants/round2.html';
 
 window.CANVAS = {
   title: 'Sidebar Prototypes section',
@@ -11,6 +12,7 @@ window.CANVAS = {
   pages: [{
     id: 'sidebar-section',
     title: 'Sidebar section',
+    round: 1,
     question: 'Which shape should the Prototypes section take in the sidebar?',
     sections: [{
       title: 'Three directions',
@@ -21,18 +23,24 @@ window.CANVAS = {
             idea: 'A second "Prototypes" tree sits under Repositories, built like it: one disclosure per repository, one row per canvas with a beaker icon and a destination tag. Clicking a row opens the canvas. Folded, a beaker button at the foot of the rail opens a flyout with the same grouping.',
             pros: ['Every standalone prototype is one click away, with no extra page to build.', 'Reuses the tree, disclosure and flyout patterns people already know from Repositories.', 'Where a prototype lives (its repository) is always visible.'],
             cons: ['The sidebar grows with every prototype; ten or more push Repositories and the tree into a long scroll.', 'Titles truncate hard beside the tag at 256px (“Onboarding chec…”).', 'Two trees with the same repository names can be confused at a glance.'],
+            disposition: 'combine',
+            feedback: 'Whole option: “I like the tree on the side bar.”',
           } },
         { id: 'B', name: 'One row, gallery page', src: `${SB}?o=B`, ...DESK,
           note: {
             idea: 'A single "Prototypes" row under Home, with a count, opens a full page of poster tiles grouped by repository, filterable by repository. Each tile shows the board, its repository, options count, destination tag and last update. Folded, it is one rail button under Home.',
             pros: ['The sidebar stays exactly as short as today plus one row, however many prototypes there are.', 'Posters make canvases recognisable by sight, like the Prototypes view on a map.', 'Room on the page for loading, empty and failure explanations.'],
             cons: ['Every prototype is two clicks away (row, then tile).', 'Nothing in the sidebar tells you which prototype is new until you open the page.', 'Real tiles render live iframes; a page of them costs more to load than a list.'],
+            disposition: 'combine',
+            feedback: 'Whole option: “I want to be able to open up a gallery like this when I click on the prototypes on the sidebar.”',
           } },
         { id: 'C', name: 'Recent list and an All page', src: `${SB}?o=C`, ...DESK,
           note: {
             idea: 'A "Prototypes" section under Repositories shows the four most recently updated canvases across repositories, each with its repository mark and destination tag, then an "All prototypes" row. That opens a dense table, newest first, filterable by where notes go. Folded, a beaker button opens a flyout with the same recent list.',
             pros: ['What you are working on now is one click away; the section never grows past five rows.', 'The table scans quickly with many prototypes and shows repository, destination and age side by side.', 'Filtering by "GitHub issue" or "T3 Code only" makes the feedback destination explicit.'],
             cons: ['Older prototypes are only reachable through the All page.', 'Recent rows mix repositories, so the small repository mark is the only cue to where each lives.', 'Two places list the same prototypes, which is more to build and keep consistent.'],
+            disposition: 'combine',
+            feedback: 'Element “Where notes go” (the filter): “I like this type of filter I would have like a search option.” Element “table in All prototypes card”: “I don\'t mid a table but each card should be bigger to better visualize each canvas.”',
           } },
       ],
     }, {
@@ -65,8 +73,73 @@ window.CANVAS = {
       }],
     }],
   }, {
+    id: 'sidebar-section-round-2',
+    title: 'Sidebar section · tree and gallery',
+    round: 2,
+    question: 'The tree stays in the sidebar and opens a searchable gallery: which gallery layout and control placement?',
+    sections: [{
+      title: 'Three remixes of A, B and C',
+      note: 'Common to all three, from the round 1 notes: A’s Prototypes tree in the sidebar, grouped by repository. Clicking the “Prototypes” heading opens B’s gallery with everything; clicking a repository under it opens the gallery filtered to that repository (the arrow beside it still folds its rows); a prototype row opens that prototype. The gallery keeps C’s “Where notes go” filter and adds a search box that filters by title, repository and issue number as you type (press / to jump to it, Escape clears it). Cards are bigger than round 1’s tiles and table rows. Each frame has a dashed strip to switch Loaded, Empty, Loading and Failed, and the sidebar Open or Folded. Not picked: these differ in card size and density and in where search and the filter sit.',
+      items: [
+        { id: 'R2-1', name: 'Large posters, two across, one toolbar', src: `${R2}?o=1`, ...DESK,
+          note: {
+            idea: 'Two big poster tiles per row (about 460px wide), grouped by repository like B. One toolbar above them: search box, C’s segmented “Where notes go” filter, and, when you came from a repository in the sidebar, a removable chip naming it; the result count sits at the right.',
+            pros: ['The biggest look at each canvas in the gallery: a poster is about 290px tall, half again round 1’s tile.', 'Search, filter and scope read as one line, so the cards start high on the page.', 'Keeps B’s grouping, so where a prototype lives is still visible.'],
+            cons: ['Only two cards are fully visible at 1280×800; many prototypes mean more scrolling.', 'The toolbar wraps onto two lines in a narrow window.', 'Repository is chosen only from the sidebar or cleared with the chip; there is no repository picker on the page.'],
+            basedOn: ['A', 'B', 'C'],
+          } },
+        { id: 'R2-2', name: 'Three-across poster cards, chips under search', src: `${R2}?o=2`, ...DESK,
+          note: {
+            idea: 'Three cards per row where the poster fills the whole card and the title, destination tag, repository and age sit on a band over its foot. A full-width search field leads; under it two rows of chips: “Where notes go” (All, GitHub issue, T3 Code only) and Repository (All plus one chip per repository, with counts). The sidebar repository link and the chip choose the same filter.',
+            pros: ['Three cards are fully visible at 1280×800, against two for option 1, and each poster is still taller than round 1’s tiles (a taller card with no text block under the picture).', 'Search is the most prominent control, and every filter is visible and one click to change, including repository.', 'Chips name what is applied, so a filtered view is easy to read and undo.'],
+            cons: ['At this window width each card is only slightly wider than round 1’s tile; the gain is height, not width.', 'The text band covers the bottom of the poster.', 'Two rows of controls push the cards down further than option 1’s toolbar.'],
+            basedOn: ['A', 'B', 'C'],
+          } },
+        { id: 'R2-3', name: 'Big rows, newest first, one toolbar', src: `${R2}?o=3`, ...DESK,
+          note: {
+            idea: 'C’s All prototypes table grown into one large row per prototype, newest first and not grouped: a 340px poster on the left, then the title, repository and labelled facts (Notes go to, Board, Updated). The same one-line toolbar as option 1.',
+            pros: ['Keeps the table’s order and side-by-side facts the owner did not mind, with a poster seven times as wide as round 1’s 48px table thumbnail.', 'Newest first answers “what was I working on” without scanning groups.', 'The labelled “Notes go to” fact makes the destination the clearest of the three.'],
+            cons: ['Only two rows are fully visible at 1280×800.', 'Repository is a line of text per row rather than a group heading, so same-repository prototypes are not together.', 'Much of each row is white space when the facts are short.'],
+            basedOn: ['A', 'B', 'C'],
+          } },
+      ],
+    }, {
+      title: 'Searching, filtering and scoping',
+      note: 'The same fixtures with search or a filter applied, so the three layouts can be compared at the same moment. Every frame is live: type in the search box or change the filter.',
+      items: [
+        { id: 'R2-1-search', name: '1 · searching “418”', src: `${R2}?o=1&q=418`, ...SMALL,
+          note: { idea: 'Option 1 after typing 418: the issue-backed onboarding prototype only, count “1 of 6 prototypes”.', pros: ['An issue number finds its prototype directly.'], cons: ['The group heading stays for a single card.'], basedOn: ['B', 'C'] } },
+        { id: 'R2-2-repo', name: '2 · field-notes from the sidebar, T3 Code only', src: `${R2}?o=2&repo=RAbdelrhman%2Ffield-notes&dest=t3`, ...SMALL,
+          note: { idea: 'Option 2 after clicking field-notes in the sidebar tree and choosing T3 Code only: the repository chip and the T3 Code only chip are both on, and one prototype is left.', pros: ['Both filters are visible as chips.'], cons: ['The sidebar row and the chip are two ways to the same filter.'], basedOn: ['A', 'C'] } },
+        { id: 'R2-3-gh', name: '3 · GitHub issue only', src: `${R2}?o=3&dest=gh`, ...SMALL,
+          note: { idea: 'Option 3 filtered to prototypes whose notes post to a GitHub issue: three rows, newest first.', pros: ['C’s filter works as before, on bigger rows.'], cons: ['No grouping to show which repository has the most.'], basedOn: ['C'] } },
+        { id: 'R2-1-none', name: '1 · no search results', src: `${R2}?o=1&q=zzz`, ...SMALL,
+          note: { idea: 'No prototype matches: the message names the search, says what search looks at, and offers Clear search and Show all prototypes.', pros: ['Recovery is one click and says what was searched.'], cons: ['Two buttons when only search is applied.'], basedOn: ['B', 'C'] } },
+      ],
+    }, {
+      title: 'States and the folded rail',
+      note: 'One state per option here; every option has Empty, Loading, Failed and Folded in its strip.',
+      items: [
+        { id: 'R2-2-loading', name: '2 · loading', src: `${R2}?o=2&state=loading`, ...SMALL,
+          note: { idea: 'Option 2 while prototype branches load: the tree says Loading prototypes…, the search field and chips are shown but disabled, and placeholder cards hold the grid.', pros: ['No jump when the cards arrive.'], cons: ['Controls that cannot be used yet.'], basedOn: ['A', 'B'] } },
+        { id: 'R2-3-empty', name: '3 · no prototypes yet', src: `${R2}?o=3&state=empty`, ...SMALL,
+          note: { idea: 'Option 3 with no standalone prototypes: the tree says how they appear and the gallery explains it, with no search or filter.', pros: ['Nothing to search is not offered.'], cons: ['The heading still opens an empty page.'], basedOn: ['A', 'B'] } },
+        { id: 'R2-1-error', name: '1 · failed', src: `${R2}?o=1&state=error`, ...SMALL,
+          note: { idea: 'Option 1 when listing branches fails: Retry in the tree, Try again on the page; map prototypes are unaffected.', pros: ['Failure stays in this section.'], cons: ['Two Retry controls for one request.'], basedOn: ['A', 'B'] } },
+        { id: 'R2-folded', name: 'All · folded, flyout open', src: `${R2}?o=1&side=folded&fly=1`, ...SMALL,
+          note: { idea: 'Folded, the beaker button opens A’s flyout with an All prototypes link to the gallery, then per repository a link to its filtered gallery followed by its prototypes. Same in all three options.', pros: ['Gallery and every prototype stay reachable folded.'], cons: ['The flyout is long with many prototypes; it scrolls.'], basedOn: ['A', 'B'] } },
+      ],
+    }, {
+      title: 'Review',
+      items: [{
+        id: 'review-r2', kind: 'note', name: 'Design review',
+        text: 'Round 2. Sources: round 1 of this canvas (sidebar.js, sidebar.css, data.js), whose shell copies src/ui/navigation.ts; src/ui/styles.css (segmented, seg, badge, input, proto-tile, proto-thumb, proto-open, tree-label, nav-tree-count, sheet, wf-head, empty); the owner’s notes on #392. round2.html loads the real styles.css and round 1’s sidebar.css; round2.css adds only p392r-* pieces. Browser checks, installed Chrome through playwright-core against tools/serve.mjs (sandbox CSP), 1280×800, all three options in light and dark, 314 scripted assertions passing with no page errors: 6 cards with three ◉ #N and three ⚡ T3 only tags; no horizontal overflow loaded, empty, loading, failed or folded; / focuses search with a computed 2px solid ring; typing with real key presses filters as you type and keeps focus (418, #405 → 1; field → 2; wayfinder → 3; “kestrel api” → 1; “t3 code” → 3), the count reads “3 of 6 prototypes”; zzz shows the no-results message; Escape clears the search; the Where notes go filter works with Enter and Space, keeps focus with a visible ring, and combines with search; a card title link shows a focus ring; the Prototypes heading (click and Enter) opens every prototype; a repository link in the tree opens the gallery filtered to it and is marked current; option 2’s repository chips and options 1 and 3’s scope chip change or clear that filter; the arrow beside a repository still folds its rows by keyboard and keeps focus; prototype pages for issue #418 and for a no-issue prototype show the right tag and Notes go to text; breadcrumbs return to the repository and full gallery; Empty hides search, Loading disables search, filters and chips and shows placeholders, Failed shows an alert, Try again goes Loading then Loaded; Folded shows the rail, the beaker opens the flyout with focus on All prototypes, Escape closes it and returns focus, and its repository link opens the filtered gallery. Present view of R2-1, R2-2 and R2-3 captured at 1280×800 and inspected by eye, with the board, option 1 no results, option 2 loading and dark, option 3 dark filtered, and the folded flyout. Text contrast computed against composited backgrounds: lowest 4.92:1 light (result count, chip group labels), 6.04:1 dark. Findings: the shipped .seg label (text-muted on wash) measures 4.43:1 in light; fixed in this canvas by giving the Where notes go labels text-secondary, and implementation needs the same; Fixed in this pass: option 2’s chips stayed clickable while loading, now disabled; the folded flyout repeated each repository name, now one link per repository. Option 2’s text band covers the foot of each poster. Not checked: screen reader output and the timing of the debounced result announcements, placeholder text contrast, non-text contrast of chip and tag borders, reduced-motion beyond the CSS rule, narrow and phone widths (the CSS has breakpoints but they were not exercised), Wayfinder’s own canvas viewer, the installed desktop app, real GitHub branch listing, how many prototypes a real account has, and search performance with real data. No option is picked.',
+      }],
+    }],
+  }, {
     id: 'feedback-destination',
     title: 'Feedback destination',
+    round: 1,
     question: 'How should the canvas viewer say where notes go for a standalone prototype?',
     sections: [{
       title: 'F1 · The words follow the destination',
