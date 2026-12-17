@@ -666,6 +666,30 @@ describe('E from #314: the confirmation after posting (#322)', () => {
     expect(view.$('.cf-msg')!.textContent).toBe(`Copies: “${MESSAGE}”`);
   });
 
+  it('offers Send to T3 Code for a thread found by its linked issue, and opens it by the ticket', async () => {
+    const view = reviewed({}, [async () => ({ url: COMMENT, handOffId: null, linkedThread: true }), async () => ({ sent: true, handOffId: null })]);
+    await postAndWait(view);
+    expect(view.$('.cf-bar')!.textContent).toContain('Send the link so the agent picks up these notes.');
+    expect(view.$('.cf-msg')!.textContent).toBe(`Sends: “${MESSAGE}”`);
+    view.click('[data-fb-act="bar-send"]');
+    expect(view.post).toHaveBeenLastCalledWith('/api/repos/octo/repo/canvas-thread', { ticket: 42, url: COMMENT });
+    await vi.waitFor(() => expect(view.$('.cf-bar b')!.textContent).toBe('Posted to GitHub · #42 · sent to T3 Code'));
+    expect(view.$('[data-open-handoff]')).toBeNull();
+    const open = view.$<HTMLButtonElement>('[data-fb-act="bar-open"]')!;
+    expect(open.textContent).toBe('Open T3 Code thread');
+    expect(open.className).toContain('primary');
+    open.click();
+    expect(view.post).toHaveBeenLastCalledWith('/api/repos/octo/repo/canvas-thread-open', { ticket: 42 });
+  });
+
+  it('falls back to Copy message when a linked thread is gone before the send', async () => {
+    const view = reviewed({}, [async () => ({ url: COMMENT, handOffId: null, linkedThread: true }), failure('Wayfinder doesn’t know this ticket’s thread.', 'no-thread')]);
+    await postAndWait(view);
+    view.click('[data-fb-act="bar-send"]');
+    await vi.waitFor(() => expect(view.$('[data-fb-act="bar-copy"]')).not.toBeNull());
+    expect(view.$('[data-fb-act="bar-send"]')).toBeNull();
+  });
+
   it('falls back to Copy message when the thread is forgotten before the send', async () => {
     const view = reviewed({}, [posted, failure('Wayfinder doesn’t know this ticket’s thread.', 'no-thread')]);
     await postAndWait(view);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { T3Api, followUpCommand, parseServerCommand, samePath, threadAppLink, threadCommands, threadDefaults } from './t3Api.js';
+import { T3Api, followUpCommand, linkedIssueThread, parseServerCommand, samePath, threadAppLink, threadCommands, threadDefaults } from './t3Api.js';
 import type { T3Snapshot, T3Thread } from './t3Api.js';
 
 describe('parseServerCommand', () => {
@@ -335,5 +335,28 @@ describe('follow-up messages into a thread (#322)', () => {
 
   it('links the desktop app to one thread', () => {
     expect(threadAppLink('env 1', 'thread-7')).toBe('t3code://threads/env%201/thread-7');
+  });
+});
+
+describe('the thread an issue is linked to in T3 Code', () => {
+  const link = (scope: string, key: string, extra: Record<string, unknown> = {}) => ({ tracker: 'github', host: 'github.com', scope, key, url: `https://github.com/${scope}/issues/${key}`, source: 'agent', ...extra });
+  const thread = (id: string, issues: unknown, deletedAt: string | null = null): T3Thread =>
+    ({ id, projectId: 'p', modelSelection: null, runtimeMode: 'full-access', interactionMode: 'default', createdAt: '2026-12-17T00:00:00Z', deletedAt, issues }) as T3Thread;
+  const snapshot = (...threads: T3Thread[]): T3Snapshot => ({ projects: [], threads });
+
+  it('finds the one thread with the issue linked, ignoring case in the repository', () => {
+    const shell = snapshot(thread('t1', [link('RAbdelrhman/wayfinder-map', '391'), link('RAbdelrhman/wayfinder-map', '392')]), thread('t2', [link('other/repo', '391')]));
+    expect(linkedIssueThread(shell, 'rabdelrhman/wayfinder-map', 391)).toBe('t1');
+    expect(linkedIssueThread(shell, 'other/repo', 391)).toBe('t2');
+  });
+
+  it('finds nothing without positive evidence, or when several threads link the issue', () => {
+    expect(linkedIssueThread(snapshot(thread('t1', undefined), thread('t2', [])), 'o/r', 1)).toBeNull();
+    expect(linkedIssueThread(snapshot(thread('t1', [link('o/r', '1')]), thread('t2', [link('o/r', '1')])), 'o/r', 1)).toBeNull();
+    // A deleted thread is not a destination, and does not make a live one ambiguous.
+    expect(linkedIssueThread(snapshot(thread('t1', [link('o/r', '1')], '2026-12-17T01:00:00Z'), thread('t2', [link('o/r', '1')])), 'o/r', 1)).toBe('t2');
+    for (const odd of [link('o/r', '12'), link('o/r', '1', { tracker: 'linear' }), link('o/r', '1', { host: 'ghe.example' }), link('o/r2', '1'), 'o/r#1', null]) {
+      expect(linkedIssueThread(snapshot(thread('t1', [odd])), 'o/r', 1)).toBeNull();
+    }
   });
 });

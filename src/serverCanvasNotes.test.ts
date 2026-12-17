@@ -83,7 +83,7 @@ describe('posting canvas notes (#213)', () => {
     try {
       const ok = await post({ ticket: 42, body: comment });
       expect(ok.status).toBe(200);
-      expect(await ok.json()).toEqual({ url: 'https://github.com/octo/one/issues/42#issuecomment-1', handOffId: null });
+      expect(await ok.json()).toEqual({ url: 'https://github.com/octo/one/issues/42#issuecomment-1', handOffId: null, linkedThread: false });
       expect(postIssueComment).toHaveBeenCalledWith('octo/one', 42, comment);
       expect(postIssueComment).toHaveBeenCalledOnce();
 
@@ -133,10 +133,11 @@ describe('Send to T3 Code from the canvas viewer (#322)', () => {
     await store.record({ repo: 'octo/one', mapNumber: 1, ticketNumber: 43, title: 'Other', threadId: 'thread-43', rung: 'thread' });
     const sendToThread = vi.fn(async (_thread: string, _text: string) => undefined);
     const focus = vi.fn(async (_thread?: { environmentId: string | null; threadId: string }) => undefined);
-    const running = await serveWith(store, { sendToThread, focus });
+    const linkedThread = vi.fn(async () => 'thread-linked');
+    const running = await serveWith(store, { sendToThread, focus, linkedThread });
     try {
       const posted = await send(running.url, '/api/repos/octo/one/canvas-notes', { ticket: 42, body: comment });
-      expect(await posted.json()).toEqual({ url: LINK, handOffId: newest.id });
+      expect(await posted.json()).toEqual({ url: LINK, handOffId: newest.id, linkedThread: false });
       expect(sendToThread).not.toHaveBeenCalled();
 
       const ok = await send(running.url, '/api/repos/octo/one/canvas-thread', { ticket: 42, url: LINK });
@@ -153,6 +154,8 @@ describe('Send to T3 Code from the canvas viewer (#322)', () => {
       const focused = await send(running.url, '/api/hand-offs/focus', { id: newest.id });
       expect(focused.status).toBe(200);
       expect(focus).toHaveBeenCalledWith({ environmentId: 'env-1', threadId: 'thread-new' });
+      // A tracked hand-off wins: T3 Code's issue links are not consulted.
+      expect(linkedThread).not.toHaveBeenCalled();
     } finally {
       await new Promise<void>((resolve) => running.server.close(() => resolve()));
     }
@@ -175,6 +178,62 @@ describe('Send to T3 Code from the canvas viewer (#322)', () => {
       const down = await send(running.url, '/api/repos/octo/one/canvas-thread', { ticket: 42, url: LINK });
       expect(down.status).toBe(503);
       expect(await down.json()).toEqual({ error: 'T3 Code is not running', reason: 'not-running' });
+    } finally {
+      await new Promise<void>((resolve) => running.server.close(() => resolve()));
+    }
+  });
+
+  it('sends to the one T3 Code thread with the issue linked when Wayfinder has no hand-off, and opens it', async () => {
+    const sendToThread = vi.fn(async (_thread: string, _text: string) => undefined);
+    const focus = vi.fn(async (_thread?: { environmentId: string | null; threadId: string }) => undefined);
+    const linkedThread = vi.fn(async (_repo: string, _ticket: number): Promise<string | null> => 'thread-linked');
+    const running = await serveWith(new HandOffStore(), { sendToThread, focus, linkedThread });
+    try {
+      const posted = await send(running.url, '/api/repos/octo/one/canvas-notes', { ticket: 42, body: comment });
+      expect(await posted.json()).toEqual({ url: LINK, handOffId: null, linkedThread: true });
+      expect(linkedThread).toHaveBeenCalledWith('octo/one', 42);
+      expect(sendToThread).not.toHaveBeenCalled();
+
+      const ok = await send(running.url, '/api/repos/octo/one/canvas-thread', { ticket: 42, url: LINK });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toEqual({ sent: true, handOffId: null });
+      expect(sendToThread).toHaveBeenCalledWith('thread-linked', `Canvas notes are posted on #42: ${LINK}`);
+
+      const opened = await send(running.url, '/api/repos/octo/one/canvas-thread-open', { ticket: 42 });
+      expect(opened.status).toBe(200);
+      expect(focus).toHaveBeenCalledWith({ environmentId: null, threadId: 'thread-linked' });
+      expect((await send(running.url, '/api/repos/octo/one/canvas-thread-open', { ticket: 'x' })).status).toBe(400);
+
+      // No thread, or several (the lookup says null): the copy fallback, and nothing is sent or opened.
+      linkedThread.mockResolvedValue(null);
+      sendToThread.mockClear();
+      focus.mockClear();
+      expect(await (await send(running.url, '/api/repos/octo/one/canvas-notes', { ticket: 42, body: comment })).json()).toEqual({ url: LINK, handOffId: null, linkedThread: false });
+      const none = await send(running.url, '/api/repos/octo/one/canvas-thread', { ticket: 42, url: LINK });
+      expect(none.status).toBe(404);
+      expect(await none.json()).toMatchObject({ reason: 'no-thread' });
+      expect((await send(running.url, '/api/repos/octo/one/canvas-thread-open', { ticket: 42 })).status).toBe(404);
+      expect(sendToThread).not.toHaveBeenCalled();
+      expect(focus).not.toHaveBeenCalled();
+    } finally {
+      await new Promise<void>((resolve) => running.server.close(() => resolve()));
+    }
+  });
+
+  it('still posts to GitHub when the lookup fails, and says T3 Code is not running on the send', async () => {
+    const sendToThread = vi.fn(async (_thread: string, _text: string) => undefined);
+    const linkedThread = vi.fn(async (): Promise<string | null> => {
+      throw new Error('T3 Code is not running');
+    });
+    const running = await serveWith(new HandOffStore(), { sendToThread, linkedThread });
+    try {
+      const posted = await send(running.url, '/api/repos/octo/one/canvas-notes', { ticket: 42, body: comment });
+      expect(posted.status).toBe(200);
+      expect(await posted.json()).toEqual({ url: LINK, handOffId: null, linkedThread: false });
+      const down = await send(running.url, '/api/repos/octo/one/canvas-thread', { ticket: 42, url: LINK });
+      expect(down.status).toBe(503);
+      expect(await down.json()).toEqual({ error: 'T3 Code is not running', reason: 'not-running' });
+      expect(sendToThread).not.toHaveBeenCalled();
     } finally {
       await new Promise<void>((resolve) => running.server.close(() => resolve()));
     }

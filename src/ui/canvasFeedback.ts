@@ -69,15 +69,17 @@ interface Mark extends CanvasMark {
   /** Pins: the element under the pin and the place inside it, for tracking only (not posted). */
   anchor?: { selector: string; ax: number; ay: number };
 }
-/** A comment on GitHub, and the ticket's tracked T3 Code thread when the post found one. */
+/** A comment on GitHub, and the ticket's T3 Code thread when the post found one: tracked, or linked to the issue in T3 Code. */
 interface Posted {
   url: string;
   body: string;
   at: number;
   handOffId: string | null;
+  /** No hand-off, but exactly one T3 Code thread has this ticket's issue linked. */
+  linkedThread: boolean;
 }
 /** Send to T3 Code, from the bar over the canvas (#322, E in #314). Only the button sends. */
-type ThreadSend = { state: 'idle' } | { state: 'sending' } | { state: 'sent'; handOffId: string } | { state: 'failed'; reason: string };
+type ThreadSend = { state: 'idle' } | { state: 'sending' } | { state: 'sent'; handOffId: string | null } | { state: 'failed'; reason: string };
 interface Session {
   marks: Mark[];
   /** Set when the marks as they stand are exactly what was posted. */
@@ -396,13 +398,13 @@ export class CanvasFeedback {
     const view = this.viewLink(posted.url);
     const copy = `<button type="button" class="primary cf-sm" data-fb-act="bar-copy">${icon(COPY)}${session.copied ? 'Copied' : 'Copy message for T3 Code'}</button>`;
     const quote = (verb: string): string => `<span class="cf-msg">${verb}: “${escapeHtml(message)}”</span>`;
-    if (posted.handOffId === null)
+    if (posted.handOffId === null && !posted.linkedThread)
       return shell(false, `Posted to ${where}`, `<span>${T3_NEXT} Wayfinder doesn’t know this ticket’s thread, so paste the message there yourself.</span>${quote('Copies')}`, `${view}${copy}`);
     const send = session.send;
     if (send.state === 'sending')
       return shell(false, `Posted to ${where}`, `<span>Sending the link to your T3 Code thread for ${ticket}…</span>${quote('Sends')}`, `${view}<button type="button" class="primary cf-sm" data-fb-act="bar-send" disabled aria-busy="true">${SPIN}Sending…</button>`);
     if (send.state === 'sent')
-      return shell(false, `Posted to ${where} · sent to T3 Code`, `<span>Your T3 Code thread for ${ticket} has the link, and the agent is reading it. Continue there.</span>`, `${view}<button type="button" class="primary cf-sm" data-open-handoff="${escapeHtml(send.handOffId)}">${icon(PLAY)}Open T3 Code thread</button>`);
+      return shell(false, `Posted to ${where} · sent to T3 Code`, `<span>Your T3 Code thread for ${ticket} has the link, and the agent is reading it. Continue there.</span>`, `${view}<button type="button" class="primary cf-sm" ${send.handOffId === null ? 'data-fb-act="bar-open"' : `data-open-handoff="${escapeHtml(send.handOffId)}"`}>${icon(PLAY)}Open T3 Code thread</button>`);
     if (send.state === 'failed')
       return shell(true, `Posted to ${where} · not sent to T3 Code`, `<span>${escapeHtml(send.reason)} The notes are safe on GitHub.</span>${quote('Sends')}`, `${copy}<button type="button" class="ghost cf-sm" data-fb-act="bar-send">${icon(REFRESH)}Try sending again</button>`);
     return shell(false, `Posted to ${where}`, `<span>${T3_NEXT} Send the link so the agent picks up these notes.</span>${quote('Sends')}`, `${view}<button type="button" class="primary cf-sm" data-fb-act="bar-send">${icon(FEEDBACK_ICONS.send)}Send to T3 Code</button>`);
@@ -908,9 +910,9 @@ export class CanvasFeedback {
     const here = (): boolean => this.session() === session;
     let focus: 'bar' | 'post' | null = null;
     try {
-      const result = (await (this.host.post ?? postJson)(scopedApiPath(repo, 'canvas-notes'), { ticket, body })) as { url?: unknown; handOffId?: unknown };
+      const result = (await (this.host.post ?? postJson)(scopedApiPath(repo, 'canvas-notes'), { ticket, body })) as { url?: unknown; handOffId?: unknown; linkedThread?: unknown };
       const url = typeof result.url === 'string' && result.url.startsWith('https://github.com/') ? result.url : `https://github.com/${repo}/issues/${String(ticket)}`;
-      const sent: Posted = { url, body, at: Date.now(), handOffId: typeof result.handOffId === 'string' ? result.handOffId : null };
+      const sent: Posted = { url, body, at: Date.now(), handOffId: typeof result.handOffId === 'string' ? result.handOffId : null, linkedThread: result.linkedThread === true };
       session.last = sent;
       const current = here() ? this.host.context() : null;
       if (current && this.comment(current) === body) {
@@ -980,13 +982,14 @@ export class CanvasFeedback {
     this.focusBar();
     try {
       const result = (await (this.host.post ?? postJson)(scopedApiPath(repo, 'canvas-thread'), { ticket: context.ticket, url: posted.url })) as { handOffId?: unknown };
-      session.send = { state: 'sent', handOffId: typeof result.handOffId === 'string' ? result.handOffId : (posted.handOffId ?? '') };
+      session.send = { state: 'sent', handOffId: typeof result.handOffId === 'string' ? result.handOffId : posted.handOffId };
       this.say(`Sent to your T3 Code thread for ${ticket}.`);
     } catch (error) {
       const { message, reason } = error as Error & { reason?: unknown };
       if (reason === 'no-thread') {
         // The thread was forgotten since the post: offer the copy instead.
         posted.handOffId = null;
+        posted.linkedThread = false;
         session.send = { state: 'idle' };
         this.say('Wayfinder doesn’t know this ticket’s thread. Copy the message instead.');
       } else {
@@ -1021,6 +1024,19 @@ export class CanvasFeedback {
   private async openThread(id: string): Promise<void> {
     try {
       await (this.host.post ?? postJson)('/api/hand-offs/focus', { id });
+      this.say('Opened your T3 Code thread.');
+    } catch (error) {
+      this.flash((error as Error).message);
+    }
+  }
+
+  /** Open T3 Code thread for a thread found by its linked issue: the server finds it again, then selects it. */
+  private async openLinkedThread(): Promise<void> {
+    const context = this.host.context();
+    const repo = context ? prototypeAssetRepo(context.url.split(/[?#]/)[0] ?? '') : undefined;
+    if (!context || !repo || context.ticket === null) return;
+    try {
+      await (this.host.post ?? postJson)(scopedApiPath(repo, 'canvas-thread-open'), { ticket: context.ticket });
       this.say('Opened your T3 Code thread.');
     } catch (error) {
       this.flash((error as Error).message);
@@ -1243,6 +1259,8 @@ export class CanvasFeedback {
         }
         case 'bar-send':
           return void this.sendToThread();
+        case 'bar-open':
+          return void this.openLinkedThread();
         case 'bar-copy':
           return void this.copyMessage();
         case 'panel-fresh': {

@@ -84,6 +84,8 @@ export interface T3Thread {
   interactionMode: string;
   createdAt: string;
   deletedAt: string | null;
+  /** Issues linked to the thread in T3 Code (protocol 2). Older servers and threads leave it out. */
+  issues?: unknown;
 }
 
 export interface T3Snapshot {
@@ -452,6 +454,33 @@ export function followUpCommand(threadId: string, text: string, thread: Pick<T3T
     ...(thread === null ? {} : { modelSelection: thread.modelSelection, runtimeMode: thread.runtimeMode, interactionMode: thread.interactionMode }),
     createdAt: now,
   };
+}
+
+/** Whether one entry of a thread's `issues` is GitHub issue `repo#ticketNumber`. Anything malformed is not a link. */
+function linksIssue(issue: unknown, repo: string, ticketNumber: number): boolean {
+  if (typeof issue !== 'object' || issue === null) return false;
+  const { tracker, host, scope, key } = issue as Record<string, unknown>;
+  return (
+    tracker === 'github' &&
+    typeof host === 'string' && host.toLowerCase() === 'github.com' &&
+    typeof scope === 'string' && scope.toLowerCase() === repo.toLowerCase() &&
+    (typeof key === 'string' || typeof key === 'number') && String(key) === String(ticketNumber)
+  );
+}
+
+/**
+ * The thread that has GitHub issue `repo#ticketNumber` linked in T3 Code, for a ticket Wayfinder
+ * did not hand off. Only the link itself counts, never a title or branch: no thread, or several,
+ * is null.
+ */
+export function linkedIssueThread(snapshot: T3Snapshot, repo: string, ticketNumber: number): string | null {
+  const ids = new Set<string>();
+  for (const thread of snapshot.threads) {
+    if (thread.deletedAt !== null || typeof thread.id !== 'string' || !Array.isArray(thread.issues)) continue;
+    if (thread.issues.some((issue) => linksIssue(issue, repo, ticketNumber))) ids.add(thread.id);
+  }
+  const [only] = ids;
+  return ids.size === 1 && only !== undefined ? only : null;
 }
 
 /** The desktop app's link to one thread; it selects that thread in the open window. */
