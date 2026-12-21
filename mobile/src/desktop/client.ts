@@ -111,10 +111,16 @@ export type DesktopClient = ReturnType<typeof createDesktopClient>;
 export function createDesktopClient(fetcher: Fetch, timeoutMs = 10_000) {
   async function call(address: string, path: string, init: RequestInit = {}, token?: string): Promise<{ status: number; body: Record<string, unknown> }> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response: Response;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Some transports ignore abort once headers arrive. Bound both waits.
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new DesktopUnreachable());
+        controller.abort();
+      }, timeoutMs);
+    });
     try {
-      response = await fetcher(`${address}${path}`, {
+      const response = await Promise.race([deadline, fetcher(`${address}${path}`, {
         ...init,
         signal: controller.signal,
         headers: {
@@ -123,19 +129,15 @@ export function createDesktopClient(fetcher: Fetch, timeoutMs = 10_000) {
           ...(init.body ? { 'Content-Type': 'application/json' } : {}),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-      });
+      })]);
+      // An empty or non-JSON body still has a status.
+      const body = await Promise.race([deadline, response.json().catch(() => null)]);
+      return { status: response.status, body: record(body) };
     } catch {
       throw new DesktopUnreachable();
     } finally {
       clearTimeout(timer);
     }
-    let body: Record<string, unknown> = {};
-    try {
-      body = record(await response.json());
-    } catch {
-      // An empty or non-JSON body still has a status.
-    }
-    return { status: response.status, body };
   }
 
   return {

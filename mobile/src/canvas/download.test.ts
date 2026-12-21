@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { downloadCanvasRequest } from './source';
-import { downloadCanvas } from './download';
+import { CANVAS_LIMITS, downloadCanvas } from './download';
 import type { CanvasStorage } from './download';
 import { allowedCanvasNavigation, canvasHost } from './host';
 import { embeddedCanvas } from './embed';
@@ -28,6 +28,22 @@ function fixture(extra: Record<string, string> = {}) {
 const ref = { repo: 'owner/repo', mapNumber: 217, ticket: 366, branch: 'prototype/366-replies', sha: 'a'.repeat(40) };
 
 describe('canvas source selection', () => {
+  it('counts rejected configs against the byte budget before saving more candidates', async () => {
+    const wrong = 'window.CANVAS={ticket:999};';
+    const f = fixture({
+      'prototypes/366-replies/config.js': wrong,
+      'prototypes/366-second/index.html': '',
+      'prototypes/366-second/config.js': wrong,
+    });
+    const previous = CANVAS_LIMITS.bytes;
+    try {
+      CANVAS_LIMITS.bytes = wrong.length;
+      await expect(downloadCanvas(f.source, f.storage, ref, new AbortController().signal)).rejects.toThrow('too large');
+      expect([...f.stored.keys()]).toEqual(['prototypes/366-replies/config.js']);
+    } finally {
+      CANVAS_LIMITS.bytes = previous;
+    }
+  });
   const signal = new AbortController().signal;
   const request = { repo: ref.repo, mapNumber: ref.mapNumber, ticket: ref.ticket };
   const branch = { branch: ref.branch, sha: ref.sha };

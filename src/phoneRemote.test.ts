@@ -40,7 +40,7 @@ it('test client pairs, reads exact catalog, starts, watches history and unpairs'
   expect(f.start).toHaveBeenCalledWith(f.paired.phone.id, f.input);
   expect(f.catalogRead).toHaveBeenLastCalledWith(true);
   expect(await (await f.request('/v1/watch?repo=owner/repo&map=217&ticket=230', 'GET', undefined, f.paired.token)).json()).toMatchObject({ session: { status: 'completed', messages: ['Started', 'Finished'] } });
-  expect(f.watch).toHaveBeenCalledWith('owner/repo', 217, 230);
+  expect(f.watch).toHaveBeenCalledWith('owner/repo', 217, 230, f.paired.phone.id);
   expect((await f.request('/v1/pair', 'DELETE', undefined, f.paired.token)).status).toBe(200);
   expect((await f.request('/v1/models', 'GET', undefined, f.paired.token)).status).toBe(401);
 }, 30_000);

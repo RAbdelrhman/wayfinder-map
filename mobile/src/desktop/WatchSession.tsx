@@ -29,7 +29,7 @@ export function useWatch(ref: TicketRef, enabled: boolean, selected: boolean) {
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     let generation = 0;
-    async function read(id: number) {
+    async function read(id: number, retries = 2) {
       try {
         const data = await client.watch(pairing!, { repo, map, ticket });
         if (id !== generation) return;
@@ -40,6 +40,9 @@ export function useWatch(ref: TicketRef, enabled: boolean, selected: boolean) {
           setResult(undefined);
           void tryNow();
           return;
+        }
+        if (!known && retries > 0) {
+          timer = setTimeout(() => void read(id, retries - 1), 4000);
         }
         setResult(old => ({ key, data: old?.key === key ? old.data : null, error: true }));
       }

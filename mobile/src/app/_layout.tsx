@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../auth/AuthProvider';
 import { DesktopProvider } from '../desktop/DesktopProvider';
 import { DesktopToast } from '../desktop/Toast';
+import { ownsSignInDestination } from '../links/resume';
 import { BrowseProvider } from '../maps/BrowseProvider';
 
 function Navigation() {
@@ -16,12 +17,14 @@ function Navigation() {
   const previous = useRef<{ pathname: string; params: typeof params; login: string } | null>(null);
   const resume = useRef<typeof previous.current>(null);
   useEffect(() => {
-    if (state.phase === 'reconnect') {
+    if (!signedIn && ownsSignInDestination(path)) {
+      previous.current = resume.current = null;
+    } else if (state.phase === 'reconnect') {
       resume.current = previous.current;
     } else if (state.phase === 'signedIn') {
       const pending = resume.current;
       resume.current = null;
-      if (pending && pending.login === state.session.login) {
+      if (pending && pending.login === state.session.login && !ownsSignInDestination(path)) {
         router.replace({ pathname: pending.pathname, params: pending.params });
       }
       previous.current = ['/ticket', '/canvas', '/map', '/public-maps', '/'].includes(path)
@@ -29,7 +32,7 @@ function Navigation() {
     } else if (state.phase === 'signedOut' && state.signedOutLogin) {
       previous.current = resume.current = null;
     }
-  }, [path, params, state]);
+  }, [path, params, state, signedIn]);
   const { sharedPayloads, clearSharedPayloads, refreshSharePayloads } =
     useIncomingShare();
   const handled = useRef<string | null>(null);

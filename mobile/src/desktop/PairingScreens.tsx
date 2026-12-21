@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon } from '../auth/Icon';
 import { Button, CenteredAlert, Group, LinkButton, Row, SectionTitle } from '../auth/rows';
@@ -27,6 +27,11 @@ function usePairStep(params: FlowParams) {
   const desktop = useDesktop();
   const [found, setFound] = useState<{ address: string; code: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const lookup = useRef(0);
+  useFocusEffect(useCallback(() => {
+    setBusy(false);
+    return () => { lookup.current++; };
+  }, []));
   const fail = useCallback(
     (kind: ErrorKind, address: string, code: string, name?: string) =>
       router.replace({ pathname: '/pair-error', params: { ...flowParams(params), kind, address, code, ...(name ? { name } : {}) } }),
@@ -34,14 +39,17 @@ function usePairStep(params: FlowParams) {
   );
   const begin = useCallback(
     async (address: string, code: string) => {
+      const id = ++lookup.current;
       setBusy(true);
       let name: string;
       try {
         name = await desktop.desktopName(address);
       } catch {
+        if (id !== lookup.current) return;
         setBusy(false);
         return fail('unreachable', address, code);
       }
+      if (id !== lookup.current) return;
       setBusy(false);
       if (params.replace) return setFound({ address, code, name });
       router.replace({ pathname: '/pair-confirm', params: { ...flowParams(params), address, code, name } });
@@ -65,7 +73,7 @@ function usePairStep(params: FlowParams) {
 }
 
 /** The Replace alert: "Pair RAMON‑LAPTOP instead?" */
-function ReplaceAlert({ t, step }: { t: Theme; step: ReturnType<typeof usePairStep> }) {
+function ReplaceAlert({ t, step, onDecline }: { t: Theme; onDecline?: () => void; step: ReturnType<typeof usePairStep> }) {
   const desktop = useDesktop();
   const old = desktop.pairing?.name ?? 'Your desktop';
   const lost = desktop.state.pending.length;
@@ -79,7 +87,7 @@ function ReplaceAlert({ t, step }: { t: Theme; step: ReturnType<typeof usePairSt
       body={`This phone pairs with one desktop at a time, so ${old} is unpaired.${lostText}${pushes}`}
       ok="Replace"
       danger
-      onCancel={() => step.setFound(null)}
+      onCancel={() => { step.setFound(null); onDecline?.(); }}
       onConfirm={() => void step.confirmReplace()}
     />
   );
@@ -172,7 +180,7 @@ export function PairScanScreen() {
           </Pressable>
         </View>
       </SafeAreaView>
-      <ReplaceAlert t={useTheme()} step={step} />
+      <ReplaceAlert t={useTheme()} step={step} onDecline={() => { seen.current = null; }} />
     </View>
   );
 }

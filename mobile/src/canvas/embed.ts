@@ -35,7 +35,7 @@ export function embeddedCanvas(assets: CanvasAssets, board: string, src: string,
     .replace(computedFrame,
       (original: string, start: string, file: string) => {
         const target = resolve(path, file, depth);
-        return target ? start + target + '&' : original;
+        return target ? start + target.replace(/'/g, '%27') + '&' : original;
       })
     .replace(numberedImage, (original: string, attr: string, prefix: string, variable: string, suffix: string) => {
       const sources: Record<string, string> = {};
@@ -162,7 +162,10 @@ const pickingScript = String.raw`
     if(e.source!==parent) {
       if(!pending || e.source!==pending.frame.contentWindow || m.kind!=='wf-hit' || m.id!==pending.id) return;
       const prefix=selector(pending.frame);
-      const items=m.items.slice(0,13).map(i=>({name:i.name,path:[prefix,...i.path]}));
+      const items=(Array.isArray(m.items)?m.items:[]).slice(0,13)
+        .filter(i=>Array.isArray(i?.path) && i.path.length<6 && typeof i.name==='string' && i.name.length<=96)
+        .map(i=>({name:i.name,path:[prefix,...i.path]}))
+        .filter(i=>i.path.every(p=>typeof p==='string' && p.length && p.length<=2000) && i.path.join('').length<=4000);
       parent.postMessage({kind:'wf-hit',id:m.id,items:items.concat(chain(pending.frame)).slice(0,13)},'*');
       pending=null;
       return;

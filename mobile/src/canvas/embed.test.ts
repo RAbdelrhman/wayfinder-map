@@ -3,6 +3,14 @@ import { embeddedCanvas } from './embed';
 import { assetReferences } from './package';
 
 describe('self-contained sandbox documents', () => {
+  it('preserves a computed URL in a single-quoted frame attribute', () => {
+    const source = embeddedCanvas({
+      'p/view.html': { mime: 'text/html', text: '<script src="main.js"></script>' },
+      'p/main.js': { mime: 'text/javascript', text: "const view = t => `<iframe src='frame.html?t=${t}'></iframe>`;" },
+      'p/frame.html': { mime: 'text/html', text: "<p>It's a frame</p>" },
+    }, 'p/index.html', 'view.html', 'dark');
+    expect(decodeURIComponent(source)).toMatch(/src='data:text\/html;[^']+\?theme=dark&t=\$\{t\}'/);
+  });
   it('does not recursively embed query-only navigation or cyclic links', () => {
     const source = embeddedCanvas({
       'p/new.html': { mime: 'text/html', text: '<script src="shell.js"></script><a href="other.html">Other</a>' },

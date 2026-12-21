@@ -228,6 +228,21 @@ export class MobileGithub {
 
   // Only the authenticated-user endpoint can confirm that the entire session
   // is invalid. Concurrent map and canvas requests share one confirmation.
+  private async waitForSession(signal: AbortSignal) {
+    const check = this.checkSession();
+    let abort: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      abort = () => reject(Object.assign(new Error('Request aborted'), { name: 'AbortError' }));
+      signal.addEventListener('abort', abort, { once: true });
+      if (signal.aborted) abort();
+    });
+    try {
+      return await Promise.race([check, cancelled]);
+    } finally {
+      signal.removeEventListener('abort', abort!);
+    }
+  }
+
   private checkSession() {
     if (this.checking) return this.checking;
     const controller = new AbortController();
@@ -252,9 +267,12 @@ export class MobileGithub {
   async prototypeHead(repo: string, branch: string | undefined, signal?: AbortSignal) {
     if (!validRef({ repo, number: 1 })) throw new Error('Invalid repository.');
     const name = branch ?? object(await this.get(`/repos/${repo}`, signal)).default_branch;
-    if (typeof name !== 'string' || !/^[\w./-]+$/.test(name) || name.includes('..') ||
-      name.split('/').some(part => !part || part === '.')) throw new Error('Invalid branch.');
-    const ref = object(await this.get(`/repos/${repo}/git/ref/heads/${name}`, signal));
+    if (typeof name !== 'string' || /[ ~^:?*[\\]/.test(name) ||
+      Array.from(name).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127) ||
+      name.includes('@{') || name.endsWith('.') || name.includes('..') ||
+      name.split('/').some(part => !part || part.startsWith('.') || part.endsWith('.lock'))) throw new Error('Invalid branch.');
+    const encoded = name.split('/').map(encodeURIComponent).join('/');
+    const ref = object(await this.get(`/repos/${repo}/git/ref/heads/${encoded}`, signal));
     const sha = object(ref.object).sha;
     if (ref.ref !== `refs/heads/${name}` || typeof sha !== 'string' || !/^[a-f0-9]{40}$/i.test(sha))
       throw new Error('GitHub returned an invalid prototype revision.');
@@ -350,7 +368,7 @@ export class MobileGithub {
       });
       let response = await request();
       if (response.status === 401 && this.onRejected && !controller.signal.aborted) {
-        const valid = await this.checkSession();
+        const valid = await this.waitForSession(controller.signal);
         if (valid === true && !controller.signal.aborted && (body === undefined || path === '/graphql')) {
           response = await request();
         }

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Wayfinder",
     "slug": "wayfinder",
-    "version": "1.6.0",
+    "version": "1.6.1",
     "scheme": "wayfinder",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -14,7 +14,7 @@
       "infoPlist": { "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true } }
     },
     "android": {
-      "versionCode": 14,
+      "versionCode": 15,
       "intentFilters": [{
         "action": "VIEW",
         "autoVerify": true,

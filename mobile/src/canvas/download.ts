@@ -32,9 +32,19 @@ export async function downloadCanvas(source: CanvasSource, storage: CanvasStorag
   if (ref.ticket === undefined && !validStandaloneCanvas(ref)) throw new Error('Invalid standalone canvas.');
   const tree = await source.prototypeTree(ref.repo, ref.sha, signal);
   const blobs = new Map(tree.filter(file => safeAssetPath(file.path)).map(file => [file.path, file]));
+  // Rejected discovery candidates consume the same budget as the final board.
+  // The selected config is read twice but charged once.
+  const reserved = new Set<string>();
+  let reservedBytes = 0;
+  function reserve(file: CanvasBlob) {
+    if (reserved.has(file.path)) return;
+    if (file.size > CANVAS_LIMITS.fileBytes || reservedBytes + file.size > CANVAS_LIMITS.bytes || reserved.size >= CANVAS_LIMITS.files)
+      throw new Error('This canvas is too large to save on the phone.');
+    reserved.add(file.path);
+    reservedBytes += file.size;
+  }
   async function fetchFile(file: CanvasBlob) {
     if (signal.aborted) throw new Error('Canvas download cancelled.');
-    if (file.size > CANVAS_LIMITS.fileBytes) throw new Error('This canvas is too large to save on the phone.');
     if (storage.has(file.path)) return;
     const encoded = await source.prototypeBlob(ref.repo, file.sha, signal);
     const binary = atob(encoded);
@@ -50,6 +60,7 @@ export async function downloadCanvas(source: CanvasSource, storage: CanvasStorag
     if (!candidate || !validCanvasPath(candidate) || !blobs.has(candidate)) continue;
     const file = blobs.get(candidate.replace(/[^/]+$/, 'config.js'));
     if (!file) continue;
+    reserve(file);
     await fetchFile(file);
     config = await storage.text(file.path);
     const metadata = canvasData(config);
@@ -79,8 +90,7 @@ export async function downloadCanvas(source: CanvasSource, storage: CanvasStorag
         if (path === board || path === `${prefix}config.js`) throw new Error('The canvas is missing a required file.');
         continue;
       }
-      if (file.size > CANVAS_LIMITS.fileBytes || bytes + file.size > CANVAS_LIMITS.bytes || files.size >= CANVAS_LIMITS.files)
-        throw new Error('This canvas is too large to save on the phone.');
+      reserve(file);
       files.set(path, file);
       bytes += file.size;
     }

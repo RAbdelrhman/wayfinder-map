@@ -942,11 +942,19 @@ export async function startServer({
         ? await startTicketHandOff(input.repo, target.map, target.ticket, { model: input.model, tier: null, auto: null, threadOnly: true })
         : { status: 404, body: { error: 'Ticket does not belong to this map.' } };
       if (reply.status === 200 && reply.body['rung'] !== 'thread') reply = { status: 503, body: { error: 'T3 Code did not confirm a thread start.', code: 'start_unknown' } };
-      await phonePairing.completeStart(phoneId, input.requestId, reply);
+      const threadId = reply.body['threadId'];
+      const receipt = reply.status === 200 && reply.body['handOffId'] === null && typeof threadId === 'string' && threadId.trim()
+        ? { repo: input.repo, mapNumber: input.map, ticketNumber: input.ticket, threadId, createdAt: new Date().toISOString() }
+        : undefined;
+      await phonePairing.completeStart(phoneId, input.requestId, reply, receipt);
       return reply;
     },
-    watch: async (repo, map, ticket) => {
-      const target = await handOffTracker.ticketThread(repo, ticket);
+    watch: async (repo, map, ticket, phoneId) => {
+      const target = await handOffTracker.ticketThread(repo, ticket).catch(() => undefined);
+      const receipt = await phonePairing.watchReceipt(phoneId, repo, map, ticket);
+      if (receipt && t3.readPhoneThread && (!target || receipt.createdAt > target.createdAt)) {
+        return { handOff: receipt, session: await t3.readPhoneThread(receipt.threadId, await detect()) };
+      }
       if (!target || target.mapNumber !== map || !target.threadId || !t3.readPhoneThread) throw new Error('No session available for this ticket');
       return { handOff: { id: target.id, repo: target.repo, mapNumber: target.mapNumber, ticketNumber: target.ticketNumber, threadId: target.threadId, status: target.status, updatedAt: target.updatedAt }, session: await t3.readPhoneThread(target.threadId, await detect()) };
     },

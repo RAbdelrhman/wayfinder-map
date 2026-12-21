@@ -11,7 +11,7 @@ export async function sendPending(
   client: Pick<DesktopClient, 'start'>,
   pairing: Pairing,
   initial: DesktopState,
-  options: { now: () => number; only?: string; sentLater: boolean; onProgress?: (state: DesktopState) => void;
+  options: { now: () => number; only?: string; sentLater: boolean; onProgress?: (state: DesktopState, apply: (base: DesktopState) => DesktopState) => void;
     current?: () => DesktopState | null; onDispatch?: (start: PendingStart) => void;
     persisted?: (requestId: string) => boolean },
 ): Promise<SendOutcome> {
@@ -43,9 +43,11 @@ export async function sendPending(
     if (reply.kind === 'revoked') return { state, revoked: true, reached: true, sent, turnedDown, unknown };
     if (reply.kind === 'retry') break;
     reached = true;
-    state = settle(state, start, reply, { at: options.now(), desktop: pairing.name, sentLater: options.sentLater });
+    const context = { at: options.now(), desktop: pairing.name, sentLater: options.sentLater };
+    const apply = (base: DesktopState) => settle(base, start, reply, context);
+    state = apply(state);
     (reply.kind === 'started' ? sent : reply.kind === 'unknown' ? unknown : turnedDown).push(start);
-    options.onProgress?.(state);
+    options.onProgress?.(state, apply);
   }
   return { state, revoked: false, reached, sent, turnedDown, unknown };
 }

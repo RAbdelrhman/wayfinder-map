@@ -15,6 +15,23 @@ async function fixture() {
 }
 
 describe('phone pairing authorization', { timeout: 30_000 }, () => {
+  it('recovers a missing tracker association only for the exact phone and ticket until revocation', async () => {
+    const { store, file } = await fixture();
+    const { code } = await store.createCode();
+    const { phone } = (await store.pair(code, 'Phone', 'Android'))!;
+    const receipt = { repo: 'owner/repo', mapNumber: 12, ticketNumber: 23, threadId: 'real-thread', createdAt: new Date().toISOString() };
+    const reply = { status: 200, body: { threadId: receipt.threadId, handOffId: null } };
+    await store.reserveStart(phone.id, 'start', 'fingerprint');
+    await store.completeStart(phone.id, 'start', reply, receipt);
+    const restarted = new PhonePairingStore(file);
+    expect(await restarted.watchReceipt(phone.id, 'Owner/Repo', 12, 23)).toEqual(receipt);
+    expect(await restarted.watchReceipt('other', receipt.repo, 12, 23)).toBeUndefined();
+    expect(await restarted.watchReceipt(phone.id, receipt.repo, 13, 23)).toBeUndefined();
+    expect(await restarted.watchReceipt(phone.id, receipt.repo, 12, 24)).toBeUndefined();
+    expect(await restarted.reserveStart(phone.id, 'start', 'fingerprint')).toEqual(reply);
+    await store.revoke(phone.id);
+    expect(await restarted.watchReceipt(phone.id, receipt.repo, 12, 23)).toBeUndefined();
+  });
   it('persists start reservations and results so reconnects and crashes cannot start twice', async () => {
     const { store, file } = await fixture();
     const { code } = await store.createCode();

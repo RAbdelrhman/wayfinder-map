@@ -17,7 +17,7 @@ export interface PhoneRemoteDependencies {
   pairing: PhonePairingStore;
   catalog: (fresh?: boolean) => Promise<ModelCatalog>;
   start: (phoneId: string, request: PhoneStart) => Promise<{ status: number; body: unknown }>;
-  watch: (repo: string, map: number, ticket: number) => Promise<unknown>;
+  watch: (repo: string, map: number, ticket: number, phoneId: string) => Promise<unknown>;
   /** Settings → Tasks' tier models, sent beside the catalog as the phone's tier defaults. */
   tiers?: () => Partial<Record<Tier, ModelChoice>>;
   /** The desktop's name, shown on the phone before it pairs. */
@@ -100,7 +100,7 @@ export function phoneRemoteServer(deps: PhoneRemoteDependencies) {
         const map = Number(url.searchParams.get('map'));
         const ticket = Number(url.searchParams.get('ticket'));
         if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !positive(map) || !positive(ticket)) { json(response, 400, { error: 'Invalid watch request.' }); return; }
-        json(response, 200, await deps.watch(repo, map, ticket)); return;
+        json(response, 200, await deps.watch(repo, map, ticket, phone.id)); return;
       }
       json(response, 404, { error: 'No such phone endpoint.' });
     })().catch(error => { if (!response.headersSent) json(response, error instanceof SyntaxError || (error instanceof Error && /Request too large|Invalid request/.test(error.message)) ? 400 : 503, { error: 'Desktop operation unavailable.' }); else response.end(); });

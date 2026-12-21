@@ -4,6 +4,7 @@ import type { Pairing, PhoneCatalog, StartReply } from './client';
 import { exactChoice, modelText, pickRowCopy, resolve } from './models';
 import { addressLabel, normalizeAddress, normalizeCode, parsePairingPayload } from './pairing';
 import { roundSummary, sendPending } from './sender';
+import { desktopWrites } from './desktopWrites';
 import { cancel, emptyState, enqueue, forget, parseState, settle } from './state';
 import type { PendingStart } from './state';
 
@@ -45,6 +46,11 @@ describe('pairing codes', () => {
 });
 
 describe('desktop client', () => {
+  it('keeps the deadline active while waiting for the reply body', async () => {
+    const client = createDesktopClient(async () => new Response(new ReadableStream()), 20);
+    await expect(client.desktopName(pairing.address)).rejects.toBeInstanceOf(DesktopUnreachable);
+  });
+
   const respond = (status: number, body: unknown) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
 
   it('identifies a pre-name endpoint desktop by the address shown in its pairing code', async () => {
@@ -231,5 +237,35 @@ describe('waiting starts', () => {
     const out = await sendPending({ start }, pairing, state, { now: () => 1, sentLater: true });
     expect(out.revoked).toBe(true);
     expect(forget(out.state, null)).toEqual(emptyState(null));
+  });
+});
+
+describe('desktop writes', () => {
+  it('replays overlapping enqueue B without failed A', async () => {
+    let reject!: (error: Error) => void;
+    const first = new Promise<void>((_, fail) => { reject = fail; });
+    let view = emptyState(pairing.phoneId);
+    const save = vi.fn(async (_state: typeof view) => {}).mockReturnValueOnce(first);
+    const writes = desktopWrites(view, save, next => { view = next; });
+    const a = writes.commit(base => enqueue(base, pending(1, 1)));
+    await Promise.resolve();
+    const b = writes.commit(base => enqueue(base, pending(2, 2)));
+    expect(view.pending.map(p => p.ticket)).toEqual([1, 2]);
+    expect(save).toHaveBeenCalledTimes(1);
+    reject(new Error('disk full'));
+    expect(await Promise.all([a, b])).toEqual([false, true]);
+    expect(view.pending).toEqual([pending(2, 2)]);
+    expect(save).toHaveBeenLastCalledWith(view);
+  });
+
+  it('keeps a confirmed start off the waiting list after settlement storage fails', async () => {
+    let view = enqueue(emptyState(pairing.phoneId), pending(1, 1));
+    const writes = desktopWrites(view, async () => { throw new Error('disk full'); }, next => { view = next; });
+    await sendPending({ start: async () => ({ kind: 'started', threadId: 'th', handOffId: 'h' }) }, pairing, view, {
+      now: Date.now, sentLater: true, onProgress: (_, apply) => writes.commit(apply, true),
+    });
+    expect(await writes.finished()).toBe(false);
+    expect(view.pending).toEqual([]);
+    expect(view.started[0]?.threadId).toBe('th');
   });
 });

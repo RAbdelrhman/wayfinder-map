@@ -17,7 +17,7 @@ import type { TicketRef } from './state';
 export function desktopRowSub(name: string | null, reach: Reach, waiting: number): string {
   if (!name) return 'Not paired';
   if (waiting) return `${name} · ${waiting} waiting to send`;
-  return `${name} · ${reach === 'offline' ? 'Can’t reach' : 'Online'}`;
+  return `${name} · ${reach === 'checking' ? 'Checking\u2026' : reach === 'offline' ? 'Can’t reach' : 'Online'}`;
 }
 
 const openTicket = (ref: TicketRef) =>
