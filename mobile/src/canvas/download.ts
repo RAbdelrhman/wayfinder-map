@@ -16,6 +16,7 @@ export interface CanvasStorage {
   write(path: string, contents: string | Uint8Array): void;
   uri(path: string): string;
 }
+// The viewer carries files to the frame by postMessage, not in a URL, so these are the only size limits.
 export const CANVAS_LIMITS = { files: 200, fileBytes: 5 * 1024 * 1024, bytes: 30 * 1024 * 1024 };
 
 export class CanvasNotFound extends Error {

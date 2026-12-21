@@ -139,7 +139,7 @@ export function CanvasScreen() {
   const rendered = useMemo(() => {
     try { return { html: canvas && item?.src && assets ? canvasHost(embeddedCanvas(assets, canvas.board, item.src, resolvedTheme),
       item.width ?? 1440, item.height ?? 900, resolvedTheme) : null, error: '' }; }
-    catch { return { html: null, error: 'Can’t download this canvas' }; }
+    catch (failure) { return { html: null, error: failure instanceof Error ? `Can’t open this option. ${failure.message}` : 'Can’t open this option.' }; }
   }, [canvas, item, assets, resolvedTheme]);
   const source = rendered.html;
   const problem = error || rendered.error;

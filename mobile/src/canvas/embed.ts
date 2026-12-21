@@ -1,79 +1,287 @@
-import { computedFrame, isolatedCanvasHtml, numberedFiles, numberedImage, relativeAsset } from './package';
+import { canvasPolicy, computedFrame, directoryAssets, isolatedCanvasHtml, numberedFiles, numberedImage, relativeAsset } from './package';
 
 export type CanvasAssets = Record<string, { text?: string; base64?: string; mime: string }>;
 export const assetMime = (path: string): string => ({ html: 'text/html', htm: 'text/html', css: 'text/css', js: 'text/javascript',
   svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
   ico: 'image/x-icon', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf' })[path.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream';
 
-/** Makes repository resources self-contained so the WebView needs no filesystem or network access. */
-export function embeddedCanvas(assets: CanvasAssets, board: string, src: string, theme: 'light' | 'dark'): string {
-  const ancestors = new Set<string>();
-  const resolve = (from: string, value: string, depth: number): string | null => {
-    const path = relativeAsset(from, value);
-    const asset = path ? assets[path] : null;
-    if (!asset || !path || depth > 5 || ancestors.has(path)) return null;
-    if (asset.mime === 'text/html') return document(path, new URL(value, 'https://canvas.invalid/').search, depth + 1);
-    if (asset.mime === 'text/css' && asset.text !== undefined) return `data:text/css;charset=utf-8,${encodeURIComponent(css(path, asset.text, depth + 1))}`;
-    return asset.base64 !== undefined ? `data:${asset.mime};base64,${asset.base64}`
-      : `data:${asset.mime};charset=utf-8,${encodeURIComponent(asset.text ?? '')}`;
+export type CanvasFile = { path: string; mime: string; text?: string; base64?: string };
+/** Everything one option frame can load. Documents and text files refer to
+ * `files` by token, so each asset is carried once however often it is used. */
+export type CanvasBundle = {
+  theme: 'light' | 'dark';
+  docs: string[];
+  paths: string[];
+  boots: string[];
+  pages: Record<string, number>;
+  files: CanvasFile[];
+  index: Record<string, number>;
+};
+/** `src` is a small bootstrap URL. The frame asks its parent for `bundle`. */
+export type CanvasFrame = { src: string; bundle: CanvasBundle };
+
+/** Makes repository resources self-contained so the WebView needs no filesystem or network access.
+ * Chromium refuses URLs over 2 MiB, so documents travel by postMessage rather than inside the URL. */
+export function embeddedCanvas(assets: CanvasAssets, board: string, src: string, theme: 'light' | 'dark'): CanvasFrame {
+  const bundle: CanvasBundle = { theme, docs: [], paths: [], boots: [], pages: {}, files: [], index: {} };
+  const known = Object.keys(assets);
+  const file = (path: string, make: () => CanvasFile): number => {
+    const existing = bundle.index[path];
+    if (existing !== undefined) return existing;
+    const index = bundle.files.length;
+    // Register first: a stylesheet that imports itself resolves to its own token.
+    bundle.index[path] = index;
+    bundle.files.push({ path, mime: '' });
+    bundle.files[index] = make();
+    return index;
   };
-  const css = (path: string, text: string, depth: number): string => text
+  const token = (index: number) => `wf-asset:${index};`;
+  const frame = (key: number, value: string) => {
+    const params = new URLSearchParams(new URL(value, 'https://canvas.invalid/').search);
+    params.set('theme', theme);
+    return `${bundle.boots[key]}?${params.toString()}`;
+  };
+  // Runtime-built paths resolve in the frame against `index`, so carry the folders they name.
+  const folders = (from: string, text: string) => {
+    for (const path of directoryAssets(from, text, known)) {
+      const asset = assets[path];
+      if (asset) file(path, () => ({ path, ...asset }));
+    }
+  };
+  const resolve = (from: string, value: string): string | null => {
+    const path = relativeAsset(from, value);
+    const asset = path ? assets[path] : undefined;
+    if (!path || !asset) return null;
+    if (asset.mime === 'text/html') {
+      const key = document(path);
+      return key === null ? null : frame(key, value);
+    }
+    const text = asset.text;
+    if (asset.mime === 'text/css' && text !== undefined) return token(file(path, () => ({ path, mime: asset.mime, text: css(path, text) })));
+    return token(file(path, () => ({ path, ...asset })));
+  };
+  const css = (path: string, text: string): string => text
     .replace(/url\(\s*(["']?)([^)'"\s]+)\1\s*\)/gi, (original: string, _quote: string, value: string) => {
-      const target = resolve(path, value, depth); return target ? `url("${target}")` : original;
+      const target = resolve(path, value); return target ? `url("${target}")` : original;
     }).replace(/@import\s+(["'])([^"']+)\1/g, (original: string, _quote: string, value: string) => {
-      const target = resolve(path, value, depth); return target ? `@import url("${target}")` : original;
+      const target = resolve(path, value); return target ? `@import url("${target}")` : original;
     });
-  const script = (path: string, text: string, depth: number): string => text
-    .replace(/(["'])([^"'\r\n]+\.(?:html?|css|svg|png|jpe?g|webp|gif)(?:[?#][^"'\r\n]*)?)\1/gi,
-      (original: string, _quote: string, value: string) => {
-        if (value.includes('${')) return original;
-        const target = resolve(path, value, depth);
-        return target ? JSON.stringify(target) : original;
-      })
-    // Keep computed query parameters in the authored template. Encoding the
-    // expressions into the data URL would freeze every preview at its default.
-    .replace(computedFrame,
-      (original: string, start: string, file: string) => {
-        const target = resolve(path, file, depth);
-        return target ? start + target.replace(/'/g, '%27') + '&' : original;
-      })
-    .replace(numberedImage, (original: string, attr: string, prefix: string, variable: string, suffix: string) => {
-      const sources: Record<string, string> = {};
-      for (const number of numberedFiles(path, prefix, suffix, Object.keys(assets)).keys()) {
-        const target = resolve(path, prefix + number + suffix, depth);
-        if (target) sources[number] = target;
-      }
-      return Object.keys(sources).length ? attr + '${(' + JSON.stringify(sources) + ')[' + variable + ']}' : original;
-    });
-  const document = (path: string, search: string, depth: number): string => {
-    if (depth > 5 || assets[path]?.text === undefined) throw new Error('The canvas contains an unsupported nested option.');
-    ancestors.add(path);
-    let html = isolatedCanvasHtml(assets[path].text);
-    html = html.replace(/<script\b([^>]*?)\bsrc\s*=\s*(["'])([^"']+)\2([^>]*)>\s*<\/script\s*>/gi,
-      (_original: string, before: string, _quote: string, value: string, after: string) => {
-        const target = relativeAsset(path, value), code = target ? assets[target]?.text : undefined;
-        if (!target || code === undefined) return '';
-        return `<script${before}${after}>${script(target, code, depth).replace(/<\/script/gi, '<\\/script')}</script>`;
+  const script = (path: string, text: string): string => {
+    folders(path, text);
+    return text
+      .replace(/(["'])([^"'\r\n]+\.(?:html?|css|svg|png|jpe?g|webp|gif)(?:[?#][^"'\r\n]*)?)\1/gi,
+        (original: string, _quote: string, value: string) => {
+          if (value.includes('${')) return original;
+          const target = resolve(path, value);
+          return target ? JSON.stringify(target) : original;
+        })
+      // Keep computed query parameters in the authored template. Encoding the
+      // expressions into the frame URL would freeze every preview at its default.
+      .replace(computedFrame,
+        (original: string, start: string, file: string) => {
+          const target = resolve(path, file);
+          return target ? start + target.replace(/'/g, '%27') + '&' : original;
+        })
+      .replace(numberedImage, (original: string, attr: string, prefix: string, variable: string, suffix: string) => {
+        const sources: Record<string, string> = {};
+        for (const number of numberedFiles(path, prefix, suffix, known).keys()) {
+          const target = resolve(path, prefix + number + suffix);
+          if (target) sources[number] = target;
+        }
+        return Object.keys(sources).length ? attr + '${(' + JSON.stringify(sources) + ')[' + variable + ']}' : original;
       });
+  };
+  const document = (path: string): number | null => {
+    const existing = bundle.pages[path];
+    if (existing !== undefined) return existing;
+    const text = assets[path]?.text;
+    if (text === undefined) return null;
+    // Register first so pages that link to each other share one document.
+    const key = bundle.docs.length;
+    bundle.pages[path] = key;
+    bundle.paths.push(path);
+    // No apostrophes: the URL may land in a single-quoted attribute.
+    bundle.boots.push(`data:text/html;charset=utf-8,${encodeURIComponent(bootstrap(key)).replace(/'/g, '%27')}`);
+    bundle.docs.push('');
+    let html = isolatedCanvasHtml(text);
+    folders(path, html);
+    html = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (original: string, attributes: string, code: string) => {
+      const source = /\bsrc\s*=\s*(["'])([^"']+)\1/i.exec(attributes);
+      if (!source) return /\btype\s*=\s*["']?(?!(?:text|application)\/(?:java|ecma)script|module)\w/i.test(attributes)
+        ? original : `<script${attributes}>${script(path, code)}</script>`;
+      const target = relativeAsset(path, source[2] ?? ''), external = target ? assets[target]?.text : undefined;
+      if (!target || external === undefined) return '';
+      return `<script${attributes.replace(source[0], '')}>${script(target, external).replace(/<\/script/gi, '<\\/script')}</script>`;
+    });
     html = html.replace(/<link\b[^>]*\bhref\s*=\s*(["'])([^"']+)\1[^>]*>/gi,
       (original: string, _quote: string, value: string) => {
         const target = relativeAsset(path, value), content = target ? assets[target]?.text : undefined;
-        return target && content !== undefined && /\.css$/i.test(target) ? `<style>${css(target, content, depth).replace(/<\/style/gi, '<\\/style')}</style>` : original;
+        return target && content !== undefined && /\.css$/i.test(target) ? `<style>${css(target, content).replace(/<\/style/gi, '<\\/style')}</style>` : original;
       });
     html = html.replace(/\b(src|href)\s*=\s*(["'])([^"']+)\2/gi,
       (original: string, attribute: string, _quote: string, value: string) => {
-        const target = resolve(path, value, depth); return target ? `${attribute}="${target.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"` : original;
+        const target = resolve(path, value); return target ? `${attribute}="${target.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"` : original;
       });
-    ancestors.delete(path);
-    const params = new URLSearchParams(search);
-    params.set('theme', theme);
-    // The query remains visible through location.search; its payload tail is an inert HTML comment.
-    return `data:text/html;charset=utf-8,${encodeURIComponent(html + '<script>' + pickingScript + '</script>' + '<!--')}?${params.toString()}`;
+    bundle.docs[key] = html + '<script>' + pickingScript + '</script>';
+    return key;
   };
   const path = relativeAsset(board, src);
   if (!path) throw new Error('Invalid canvas option.');
-  return document(path, new URL(src, 'https://canvas.invalid/').search, 0);
+  const key = document(path);
+  if (key === null) throw new Error(`The saved canvas is missing ${path}.`);
+  return { src: frame(key, src), bundle };
 }
+
+/** The frame's own document: ask the parent for the bundle, then write the real page in place.
+ * The URL stays the same, so the board still reads its options from `location.search`. */
+export function bootstrap(key: number): string {
+  // The query appended to a data URL lands in the body: end inside an inert comment.
+  return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${canvasPolicy}"><script>`
+    + frameRuntime.replace('__KEY__', String(key)) + '</script></head></html><!--';
+}
+
+// Runs in the sandboxed frame. Literal JS survives Hermes bytecode and Metro minification.
+const frameRuntime = String.raw`
+(() => {
+  const key = __KEY__;
+  const token = () => /wf-asset:(\d+);/g;
+  const asset = /\.(?:html?|css|js|svg|png|jpe?g|webp|gif|ico|woff2?|ttf|otf)(?:[?#]|$)/i;
+  let done = false, bundle, pages, index, badge;
+  const urls = [], busy = new Set(), missing = [];
+  function fail(text) {
+    document.open();
+    document.write('<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0;padding:24px;font:16px/1.5 system-ui,sans-serif;background:#fff4f2;color:#7a1712"><p role="alert"></p></body>');
+    document.close();
+    document.querySelector('p').textContent = text;
+    parent.postMessage({ kind: 'wf-ready', error: text }, '*');
+  }
+  function ask() { parent.postMessage({ kind: 'wf-need', key }, '*'); }
+  const retry = setInterval(ask, 400);
+  const late = setTimeout(() => {
+    if (done) return;
+    done = true; clearInterval(retry);
+    fail('Wayfinder couldn\u2019t open this frame: the viewer never sent its files.');
+  }, 20000);
+  function url(i) {
+    if (urls[i] !== undefined) return urls[i];
+    const f = bundle.files[i];
+    if (!f || busy.has(i)) return '';
+    busy.add(i);
+    let blob;
+    if (typeof f.base64 === 'string') {
+      const s = atob(f.base64), bytes = new Uint8Array(s.length);
+      for (let j = 0; j < s.length; j++) bytes[j] = s.charCodeAt(j);
+      blob = new Blob([bytes], { type: f.mime });
+    } else blob = new Blob([String(f.text || '').replace(token(), (_, n) => url(+n))], { type: f.mime });
+    busy.delete(i);
+    return urls[i] = URL.createObjectURL(blob);
+  }
+  // null: not a package path. undefined: a package path this frame doesn't have.
+  function resolve(value) {
+    value = String(value).trim();
+    if (!value || /^(?:[a-z][a-z\d+.-]*:|[?#/])/i.test(value)) return null;
+    let at, path;
+    try {
+      at = new URL(value, 'https://canvas.invalid/' + bundle.paths[key]);
+      path = decodeURIComponent(at.pathname.slice(1));
+    } catch { return null; }
+    if (at.origin !== 'https://canvas.invalid') return null;
+    if (pages.has(path)) {
+      const query = new URLSearchParams(at.search);
+      query.set('theme', bundle.theme);
+      return bundle.boots[pages.get(path)] + '?' + query;
+    }
+    if (index.has(path)) return url(index.get(path));
+    return asset.test(value) ? undefined : null;
+  }
+  function miss(value) {
+    if (missing.includes(value)) return;
+    missing.push(value);
+    if (!badge) {
+      badge = document.createElement('div');
+      badge.setAttribute('role', 'status');
+      badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483646;max-width:calc(100% - 16px);box-sizing:border-box;padding:6px 10px;border-radius:6px;background:#7a1712;color:#fff;font:12px/1.4 system-ui,sans-serif;pointer-events:none;overflow-wrap:anywhere';
+    }
+    badge.textContent = 'Not saved on this phone: ' + missing[0] + (missing.length > 1 ? ' and ' + (missing.length - 1) + ' more' : '');
+    // Outside <body>, so saved feedback selectors keep their positions.
+    if (!badge.isConnected) document.documentElement.append(badge);
+  }
+  const cssUrl = /url\(\s*(['"]?)([^'")\s]+)\1\s*\)/gi;
+  function styles(text) {
+    return text.replace(cssUrl, (original, _quote, value) => {
+      const target = resolve(value);
+      if (target === undefined) miss(value);
+      return target ? 'url("' + target + '")' : original;
+    });
+  }
+  function fix(el) {
+    if (el.nodeType !== 1 || el === badge || el.localName === 'script') return;
+    for (const name of ['src', 'srcset', 'poster', 'href', 'xlink:href', 'style']) {
+      const value = el.getAttribute(name);
+      if (value === null) continue;
+      let next = value;
+      if (name === 'style') next = styles(value);
+      else if (name === 'srcset') next = value.split(',').map(part => {
+        const m = /^(\s*)(\S+)(.*)$/.exec(part);
+        const target = m && resolve(m[2]);
+        if (m && target === undefined) miss(m[2]);
+        return target ? m[1] + target + m[3] : part;
+      }).join(',');
+      else {
+        const target = resolve(value);
+        // A link to a missing page is not a broken image: only flag what loads.
+        if (target === undefined && (!name.endsWith('href') || /^(?:link|image|use)$/.test(el.localName))) miss(value);
+        if (target) next = target;
+      }
+      if (next !== value) el.setAttribute(name, next);
+    }
+    if (el.localName === 'style') {
+      const text = el.textContent, next = styles(text);
+      if (next !== text) el.textContent = next;
+    }
+  }
+  function install() {
+    pages = new Map(Object.entries(bundle.pages));
+    index = new Map(Object.entries(bundle.index));
+    new MutationObserver(records => {
+      for (const record of records) {
+        if (record.type === 'attributes') fix(record.target);
+        else if (record.type === 'characterData') {
+          if (record.target.parentNode?.localName === 'style') fix(record.target.parentNode);
+        } else for (const node of record.addedNodes) {
+          if (node.nodeType === 1) { fix(node); node.querySelectorAll('*').forEach(fix); }
+          else if (node.parentNode?.localName === 'style') fix(node.parentNode);
+        }
+      }
+    }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true,
+      attributeFilter: ['src', 'srcset', 'poster', 'href', 'style'] });
+    // Nested frames ask this document, which holds the same bundle.
+    addEventListener('message', e => {
+      const m = e.data;
+      if (!m || m.kind !== 'wf-need' || !e.source || e.source === parent || e.source === window) return;
+      e.source.postMessage({ kind: 'wf-doc', key: m.key, bundle }, '*');
+    });
+  }
+  addEventListener('message', e => {
+    const m = e.data;
+    if (done || e.source !== parent || !m || m.kind !== 'wf-doc' || m.key !== key) return;
+    done = true; clearInterval(retry); clearTimeout(late);
+    bundle = m.bundle;
+    const html = bundle && Array.isArray(bundle.docs) ? bundle.docs[key] : undefined;
+    if (typeof html !== 'string') return fail('Wayfinder couldn\u2019t open this frame: its page isn\u2019t in the saved canvas.');
+    let page;
+    try { page = html.replace(token(), (_, n) => url(+n)); }
+    catch (error) { return fail('Wayfinder couldn\u2019t open this frame: ' + (error && error.message || error)); }
+    // open() clears listeners, so install after it and before the page's own scripts run.
+    document.open();
+    install();
+    document.write(page);
+    document.close();
+    parent.postMessage({ kind: 'wf-ready' }, '*');
+  });
+  ask();
+})();
+`;
 
 // Literal JS survives Hermes bytecode and Metro minification (Function.toString does not).
 const pickingScript = String.raw`
@@ -160,6 +368,7 @@ const pickingScript = String.raw`
     const m=e.data;
     if(!m) return;
     if(e.source!==parent) {
+      if(m.kind==='wf-ready'){render();return}
       if(!pending || e.source!==pending.frame.contentWindow || m.kind!=='wf-hit' || m.id!==pending.id) return;
       const prefix=selector(pending.frame);
       const items=(Array.isArray(m.items)?m.items:[]).slice(0,13)
