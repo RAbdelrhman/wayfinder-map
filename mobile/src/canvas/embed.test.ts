@@ -120,7 +120,7 @@ describe('self-contained sandbox documents', () => {
       'p/a.html': { mime: 'text/html', text: `<div id="g"></div><script>g.innerHTML = "<img src='hero.jpg'>"; const b = '<img src="hero.jpg">';</script>` },
       'p/hero.jpg': { mime: 'image/jpeg', base64: 'YQ==' },
     }, 'p/index.html', 'a.html', 'light');
-    const code = /<script>([\s\S]*?)<\/script>/.exec(frame.bundle.docs[0] ?? '')?.[1] ?? '';
+    const code = /<script>([\s\S]*?)<\/script>/i.exec(frame.bundle.docs[0] ?? '')?.[1] ?? '';
     expect(() => new Function(code)).not.toThrow();
     expect(page(frame)).toContain(`g.innerHTML = "<img src='asset:p/hero.jpg'>"; const b = '<img src="asset:p/hero.jpg">';`);
   });

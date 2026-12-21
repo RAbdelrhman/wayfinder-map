@@ -107,7 +107,7 @@ export function embeddedCanvas(assets: CanvasAssets, board: string, src: string,
     bundle.docs.push('');
     let html = isolatedCanvasHtml(text);
     folders(path, html);
-    html = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (original: string, attributes: string, code: string) => {
+    html = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi, (original: string, attributes: string, code: string) => {
       const source = /\bsrc\s*=\s*(["'])([^"']+)\1/i.exec(attributes);
       if (!source) return /\btype\s*=\s*["']?(?!(?:text|application)\/(?:java|ecma)script|module)\w/i.test(attributes)
         ? original : `<script${attributes}>${script(path, code, path)}</script>`;
@@ -158,10 +158,11 @@ const frameRuntime = String.raw`
     parent.postMessage({ kind: 'wf-ready', error: text }, '*');
   }
   function ask() { parent.postMessage({ kind: 'wf-need', key }, '*'); }
-  const retry = setInterval(ask, 400);
+  // Back off: each answer copies the bundle's text, so don't queue many while the parent starts.
+  let wait = 200, retry = setTimeout(function again() { ask(); retry = setTimeout(again, wait *= 2); }, wait);
   const late = setTimeout(() => {
     if (done) return;
-    done = true; clearInterval(retry);
+    done = true; clearTimeout(retry);
     fail('Wayfinder couldn\u2019t open this frame: the viewer never sent its files.');
   }, 20000);
   function url(i) {
@@ -257,7 +258,7 @@ const frameRuntime = String.raw`
         }
       }
     }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true,
-      attributeFilter: ['src', 'srcset', 'poster', 'href', 'style'] });
+      attributeFilter: ['src', 'srcset', 'poster', 'href', 'xlink:href', 'style'] });
     // Nested frames ask this document, which holds the same bundle.
     addEventListener('message', e => {
       const m = e.data;
@@ -268,7 +269,7 @@ const frameRuntime = String.raw`
   addEventListener('message', e => {
     const m = e.data;
     if (done || e.source !== parent || !m || m.kind !== 'wf-doc' || m.key !== key) return;
-    done = true; clearInterval(retry); clearTimeout(late);
+    done = true; clearTimeout(retry); clearTimeout(late);
     bundle = m.bundle;
     const html = bundle && Array.isArray(bundle.docs) ? bundle.docs[key] : undefined;
     if (typeof html !== 'string') return fail('Wayfinder couldn\u2019t open this frame: its page isn\u2019t in the saved canvas.');

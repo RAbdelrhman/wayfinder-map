@@ -19,7 +19,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const source = (await build({ bundle: true, write: false, format: 'esm', platform: 'node', stdin: {
   contents: `export { embeddedCanvas, assetMime } from './mobile/src/canvas/embed.ts';
     export { canvasHost } from './mobile/src/canvas/host.ts';
-    export { assetReferences, isolatedCanvasHtml, packagePages, relativeAsset, safeAssetPath } from './mobile/src/canvas/package.ts';`,
+    export { assetReferences, directoryAssets, isolatedCanvasHtml, packagePages, relativeAsset, safeAssetPath } from './mobile/src/canvas/package.ts';`,
   resolveDir: root, loader: 'ts',
 } })).outputFiles[0].text;
 const viewer = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
@@ -132,7 +132,12 @@ async function checkBoard(checkout, board) {
     const path = pending.pop();
     if (files.has(path) || !blobs.has(path)) continue;
     files.add(path);
-    if (/\.(?:html?|js|css|json)$/i.test(path)) pending.push(...viewer.assetReferences(path, readFileSync(join(checkout, path), 'utf8'), blobs));
+    if (!/\.(?:html?|js|css|json)$/i.test(path)) continue;
+    const text = readFileSync(join(checkout, path), 'utf8'), references = viewer.assetReferences(path, text, blobs);
+    pending.push(...references);
+    // As the downloader does: a page's scripts build paths relative to that page.
+    if (/\.html?$/i.test(path)) for (const script of references.filter(reference => /\.js$/i.test(reference) && blobs.has(reference)))
+      pending.push(...viewer.directoryAssets(path, readFileSync(join(checkout, script), 'utf8'), blobs.keys()));
   }
   const assets = {};
   for (const path of files) {
