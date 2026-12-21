@@ -22,10 +22,25 @@ deliverables. A closed prototype ticket does not mean its native screens shipped
 | 1.5.0 / 13 | Local source `430c7497` | Local archive only. No confirmed installation or publication. | Intermediate pairing and starts build. |
 | 1.6.0 / 14 | Clean source `b1359d6f6ac90898f1c5ea225c5f97be8fdeb792` | ARM64 assembly and signature verification passed. No physical phone installation recorded. | GitHub session recovery, Maps and Prototypes, touch feedback, paired starts and read-only sessions, Android updates. |
 | 1.6.2 / 16 | Clean source `c69abf7f32161cd1676d807de58dbf4483ac928f`, PR #413 | ARM64 release build passed in 15m 10s; signer matches 1.6.1. The fix was exercised on an Android 15 emulator through a debug harness of the same canvas code. No physical phone installation recorded. | Canvas frames over the 2 MiB WebView URL limit, runtime-built photo paths, and visible missing-file notices. |
+| 1.6.3 / 17 | Clean source `cc8dbb0939a5622fb15a2650ccacb2ed8eb41dc3`, PR #414 | ARM64 release build passed in 19m 56s; signer matches 1.6.2. Taps and picking were checked in desktop Chrome against the same canvas host. No physical phone installation recorded. | Fixes 1.6.2's invisible failure layer that blocked every tap and scroll on canvas options, and clears that notice when a slow option finishes. |
+
+### Android 1.6.3
+
+The latest [1.6.3 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.3-cc8dbb0/Wayfinder-1.6.3-cc8dbb09-4b4f956840934d23a016390abb142cdf-arm64.apk)
+is version code 17 from clean source `cc8dbb0939a5622fb15a2650ccacb2ed8eb41dc3`.
+Its SHA-256 is `7b2df2d6382453129a2d36366fecfd08f3dcfd057e348fddd4a58c6901328a96`.
+It keeps the 1.6.2 package and signing certificate.
+
+In 1.6.2 the hidden "didn't load" notice still had a `display` rule, so it
+covered every canvas option and swallowed taps and scrolls. 1.6.3 shows it only
+when it is not hidden, and hides it when a slow option reports ready.
+`npm run test:mobile-canvas-frames` now taps the option in desktop Chrome, and
+`mobile/src/canvas/host.test.ts` rejects a `display` rule on hidden elements.
+Touch and scrolling on a physical phone are Not Verified.
 
 ### Android 1.6.2
 
-The latest [1.6.2 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.2-c69abf7/Wayfinder-1.6.2-c69abf7f-5e1683edf72f457e8b094f21382b19ff-arm64.apk)
+The [1.6.2 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.2-c69abf7/Wayfinder-1.6.2-c69abf7f-5e1683edf72f457e8b094f21382b19ff-arm64.apk)
 is version code 16 from clean source `c69abf7f32161cd1676d807de58dbf4483ac928f`.
 Its SHA-256 is `a1e205947575fe1a376bdee398182112e36ad2d7d14023658413dc7bc6d113e2`.
 It keeps the 1.6.1 package and signing certificate.
