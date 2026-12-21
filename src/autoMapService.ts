@@ -13,7 +13,7 @@ import type { AutoMapEntry, AutoMapMachineSettings, AutoMapNotice, AutoMapStateS
 import type { MapEvent } from './mapWatch.js';
 import type { MapWatcher } from './mapWatcher.js';
 import { liveChoice, parseAutoRater, parseCalibrationMode, parseTierModels } from './models.js';
-import type { ModelCatalog, ModelChoice } from './models.js';
+import type { ModelCatalog, ModelChoice, Tier } from './models.js';
 import type { DesktopNotification, NotificationKind } from './notifications.js';
 import { normalizeCap } from './startNext.js';
 import type { Batch, BatchItem, UsageLimit } from './startNextRunner.js';
@@ -219,6 +219,11 @@ export class AutoMapService {
       if (ticket.state !== 'frontier') continue;
       this.take({ type: 'ticket-next', from: ticket.state, ticket: { number: ticket.number, title: ticket.title }, id: ticket.number, repo, mapNumber, at: setting.enabledAt });
     }
+  }
+
+  /** Settings → Tasks' model for each tier, as last saved here. The phone shows them as its tier defaults. */
+  tierModels(): Partial<Record<Tier, ModelChoice>> {
+    return { ...(this.settings.tierModels ?? {}) };
   }
 
   /** Save the machine-wide settings the trigger reads. Returns false when the patch held nothing usable. */

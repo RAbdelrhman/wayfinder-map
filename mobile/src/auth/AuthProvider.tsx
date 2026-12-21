@@ -18,7 +18,9 @@ import {
   runDeviceFlow,
   type AuthState,
   type FlowDeps,
+  type Session,
 } from './deviceFlow';
+import { ReconnectRequired, restoreSession } from './sessionStore';
 import { sessionStore } from './secureStorage';
 
 const clientId = process.env.EXPO_PUBLIC_GITHUB_CLIENT_ID ?? '';
@@ -36,6 +38,8 @@ const sleep: FlowDeps['sleep'] = (ms, signal) =>
   });
 
 type Auth = {
+  retryLoad: () => void;
+  rejectSession: (session: Session) => void;
   state: AuthState;
   /** Starts a sign-in: asks GitHub for a code and waits for approval. */
   signIn: () => void;
@@ -55,16 +59,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const stateRef = useRef(state);
   stateRef.current = state;
 
+  const loading = state.phase === 'loading';
+  const retryLoad = useCallback(() => dispatch({ type: 'retryLoad' }), []);
+  const rejectSession = useCallback((session: Session) => {
+    if (stateRef.current.phase !== 'signedIn' || stateRef.current.session !== session) return;
+    dispatch({ type: 'rejectedSession', session });
+    void sessionStore.reject(session).catch(() => {
+      // Keep reconnect visible. An inaccessible keychain must never clear a later sign-in.
+    });
+  }, []);
   useEffect(() => {
+    if (!loading) return;
     let live = true;
-    void sessionStore.load().then((session) => {
+    void restoreSession(sessionStore).then((session) => {
       if (live) dispatch({ type: 'sessionLoaded', session });
+    }).catch(error => {
+      if (live) dispatch(error instanceof ReconnectRequired
+        ? { type: 'reconnectRequired', login: error.login } : { type: 'locked' });
     });
     return () => {
       live = false;
-      attempt.current?.abort();
     };
-  }, []);
+  }, [loading]);
+
+  useEffect(() => () => attempt.current?.abort(), []);
 
   const signIn = useCallback(() => {
     attempt.current?.abort();
@@ -109,8 +127,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ state, signIn, copyCodeAndOpenGitHub, cancel, signOut }),
-    [state, signIn, copyCodeAndOpenGitHub, cancel, signOut],
+    () => ({ state, signIn, copyCodeAndOpenGitHub, cancel, signOut, rejectSession, retryLoad }),
+    [state, signIn, copyCodeAndOpenGitHub, cancel, signOut, rejectSession, retryLoad],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

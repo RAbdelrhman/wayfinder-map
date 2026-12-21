@@ -18,7 +18,7 @@ import { WorkspaceResolver } from './workspaces.js';
 import type { WorkspaceDependencies } from './workspaces.js';
 import { RepositoryCloneError } from './clone.js';
 import type { MapSnapshot, Ticket, WayfinderMap } from './types.js';
-import { HandOffStore } from './handOffTracking.js';
+import { HandOffStore, HandOffTracker } from './handOffTracking.js';
 import { PhonePairingStore } from './phonePairing.js';
 import { MapWatcher } from './mapWatcher.js';
 import type { MapRead } from './mapWatcher.js';
@@ -171,7 +171,7 @@ const sampleMap: WayfinderMap = {
 };
 
 describe('repository-scoped server', () => {
-  it('pairs a remote client, starts through the real hand-off route once, watches its exact session and revokes', async () => {
+  it.each([false, true])('starts once, watches its exact session and revokes (tracker unavailable: %s)', async unavailable => {
     const directory = await mkdtemp(join(tmpdir(), 'wf-phone-server-'));
     const phonePairingStore = new PhonePairingStore(join(directory, 'phones.json'));
     let state: Ticket['state'] = 'frontier';
@@ -195,10 +195,15 @@ describe('repository-scoped server', () => {
       const headers = { authorization: `Bearer ${paired.token}` };
       const input = { requestId: 'stable', repo: 'octo/one', map: 5, ticket: 11, model: { instanceId: 'codex', model: 'exact' } };
       const start = () => fetch(code.address + '/v1/start', { method: 'POST', headers, body: JSON.stringify(input) });
+      if (unavailable) {
+        vi.spyOn(HandOffTracker.prototype, 'record').mockRejectedValue(new Error('Tracking store unavailable'));
+        vi.spyOn(HandOffTracker.prototype, 'ticketThread').mockRejectedValue(new Error('Tracking store unavailable'));
+      }
       const result = await start();
       expect(result.status).toBe(200);
       const first = await result.json();
       expect(first).toMatchObject({ threadId: 'phone-thread' });
+      if (unavailable) expect(first).toMatchObject({ handOffId: null, trackingWarning: expect.any(String) });
       offered = false; // A lost response is still recoverable after the catalog changes.
       expect(await (await start()).json()).toEqual(first);
       offered = true;
@@ -213,7 +218,11 @@ describe('repository-scoped server', () => {
       expect(started).toHaveBeenCalledTimes(1);
       await fetch(running.url + '/api/phones/revoke', { method: 'POST', body: JSON.stringify({ id: paired.phone.id }) });
       expect((await start()).status).toBe(401);
-    } finally { await closeServer(running.server); await rm(directory, { recursive: true, force: true, maxRetries: 3 }); }
+    } finally {
+      vi.restoreAllMocks();
+      await closeServer(running.server);
+      await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+    }
   }, 30_000);
   it.each(['missing clone', 'failed thread', 'archived map', 'read failure'] as const)('rejects a phone start with %s without reporting success', async reason => {
     const directory = await mkdtemp(join(tmpdir(), 'wf-phone-failure-'));

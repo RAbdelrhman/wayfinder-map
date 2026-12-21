@@ -25,7 +25,20 @@ export type IconName =
   | 'research'
   | 'prototype'
   | 'grilling'
-  | 'task';
+  | 'task'
+  | 'desktop'
+  | 'play'
+  | 'clock'
+  | 'close'
+  | 'ban'
+  | 'terminal'
+  | 'qr'
+  | 'link'
+  | 'swap'
+  | 'unlink'
+  | 'alert'
+  | 'send'
+  | 'eye';
 
 export function Icon({
   name,
@@ -139,6 +152,53 @@ export function Icon({
           <Path d="M21 3v5h-5" />
         </>
       )}
+      {name === 'desktop' && (
+        <>
+          <Rect x={2} y={4} width={20} height={13} rx={2} />
+          <Path d="M8 21h8M12 17v4" />
+        </>
+      )}
+      {name === 'play' && <Path d="m7 4 13 8-13 8z" />}
+      {name === 'clock' && (
+        <>
+          <Circle cx={12} cy={12} r={9} />
+          <Path d="M12 7v5l3 2" />
+        </>
+      )}
+      {name === 'close' && <Path d="M18 6 6 18M6 6l12 12" />}
+      {name === 'ban' && (
+        <>
+          <Circle cx={12} cy={12} r={9} />
+          <Path d="m5.7 5.7 12.6 12.6" />
+        </>
+      )}
+      {name === 'terminal' && <Path d="m4 17 6-5-6-5M12 19h8" />}
+      {name === 'qr' && (
+        <>
+          <Rect x={3} y={3} width={7} height={7} rx={1} />
+          <Rect x={14} y={3} width={7} height={7} rx={1} />
+          <Rect x={3} y={14} width={7} height={7} rx={1} />
+          <Path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3" />
+        </>
+      )}
+      {name === 'link' && (
+        <Path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+      )}
+      {name === 'unlink' && <Path d="M9 17H7A5 5 0 0 1 7 7M15 7h2a5 5 0 0 1 4 8M8 12h4M2 2l20 20" />}
+      {name === 'swap' && <Path d="M7 4 3 8l4 4M3 8h13M17 20l4-4-4-4M21 16H8" />}
+      {name === 'alert' && (
+        <>
+          <Circle cx={12} cy={12} r={9} />
+          <Path d="M12 8v5M12 16h.01" />
+        </>
+      )}
+      {name === 'eye' && (
+        <>
+          <Path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+          <Circle cx={12} cy={12} r={3} />
+        </>
+      )}
+      {name === 'send' && <Path d="m22 2-7 20-4-9-9-4zM22 2 11 13" />}
     </Svg>
   );
 }

@@ -1,3 +1,4 @@
+import { Gallery } from '../gallery/Gallery';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Modal,
@@ -19,6 +20,7 @@ import {
 } from './BrowseProvider';
 import {
   Card,
+  Tabs,
   Page,
   Progress,
   ResourceBody,
@@ -51,6 +53,8 @@ export function MapsScreen() {
   const [search, setSearch] = useState('');
   const [repo, setRepo] = useState<string | null>(typeof route.repo === 'string' ? route.repo : null);
   useEffect(() => { setRepo(typeof route.repo === 'string' ? route.repo : null); }, [route.repo]);
+  const [tab, setTab] = useState<'maps' | 'prototypes'>('maps');
+  useEffect(() => { if (route.repo) setTab('maps'); }, [route.repo]);
   const [picker, setPicker] = useState(false);
   const load = useCallback(
     async (signal: AbortSignal) => loadMaps(api, session.login, signal),
@@ -104,18 +108,10 @@ export function MapsScreen() {
             <Avatar t={t} initial={initialOf(session)} size={30} />
           </Pressable>
         </View>
-        <Text
-          accessibilityRole="header"
-          style={{
-            color: t.textPrimary,
-            fontSize: 30,
-            fontWeight: '700',
-            letterSpacing: -0.3,
-          }}
-        >
-          Maps
-        </Text>
+        <Tabs label="Browse" selected={tab} onSelect={setTab}
+          tabs={[{ key: 'maps', label: 'Maps' }, { key: 'prototypes', label: 'Prototypes' }]} />
       </View>
+      {tab === 'prototypes' ? <Gallery key={session.login} /> : (
       <ResourceBody
         resource={resource}
         warnings={resource.data?.warnings ?? []}
@@ -302,7 +298,7 @@ export function MapsScreen() {
         >
           Other people's maps show here after you follow them.
         </Text>
-      </ResourceBody>
+      </ResourceBody>)}
       <Modal
         visible={picker}
         transparent

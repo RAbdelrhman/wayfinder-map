@@ -12,11 +12,12 @@ export interface PairedPhone {
   pushRegistered: boolean;
 }
 interface PhoneRecord extends Omit<PairedPhone, 'pushRegistered'> { tokenHash: string; pushToken?: string }
+type WatchReceipt = { repo: string; mapNumber: number; ticketNumber: number; threadId: string; createdAt: string };
 interface PairingData {
   version: 1;
   code: { hash: string; expiresAt: number; usedBy?: string } | null;
   phones: PhoneRecord[];
-  starts?: Record<string, { phoneId: string; fingerprint: string; reply?: { status: number; body: unknown } }>;
+  starts?: Record<string, { phoneId: string; fingerprint: string; reply?: { status: number; body: unknown }; receipt?: WatchReceipt }>;
 }
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
 const equal = (a: string, b: string): boolean => timingSafeEqual(Buffer.from(hash(a)), Buffer.from(b));
@@ -75,6 +76,15 @@ export class PhonePairingStore {
     });
   }
 
+  /** Why a code was refused: `used` and `expired` only for the current code, so a wrong guess learns nothing. */
+  rejection(code: string): Promise<'used' | 'expired' | 'invalid'> {
+    return this.transaction(data => {
+      if (!data.code || !equal(code.toUpperCase(), data.code.hash)) return 'invalid';
+      if (data.code.usedBy) return 'used';
+      return data.code.expiresAt <= this.now() ? 'expired' : 'invalid';
+    });
+  }
+
   authenticate(token: string): Promise<PairedPhone | null> {
     return this.transaction(data => {
       const phone = data.phones.find(candidate => equal(token, candidate.tokenHash));
@@ -117,11 +127,27 @@ export class PhonePairingStore {
     });
   }
 
-  completeStart(phoneId: string, requestId: string, reply: { status: number; body: unknown }): Promise<void> {
+  completeStart(phoneId: string, requestId: string, reply: { status: number; body: unknown }, receipt?: WatchReceipt): Promise<void> {
     return this.transaction(data => {
       const entry = data.starts?.[hash(JSON.stringify([phoneId, requestId]))];
       if (!entry) return; // Revocation can remove an in-flight reservation.
       entry.reply = reply;
+      if (receipt) entry.receipt = receipt;
+    });
+  }
+
+  // A successful dispatch can outlive a failed tracker write. Only the
+  // originating phone may recover its own association from the start journal.
+  watchReceipt(phoneId: string, repo: string, map: number, ticket: number): Promise<WatchReceipt | undefined> {
+    return this.transaction(data => {
+      let newest: WatchReceipt | undefined;
+      for (const entry of Object.values(data.starts ?? {})) {
+        const receipt = entry.receipt;
+        if (entry.phoneId !== phoneId || !receipt || receipt.repo.toLowerCase() !== repo.toLowerCase()
+          || receipt.mapNumber !== map || receipt.ticketNumber !== ticket) continue;
+        if (!newest || receipt.createdAt > newest.createdAt) newest = receipt;
+      }
+      return newest;
     });
   }
 }

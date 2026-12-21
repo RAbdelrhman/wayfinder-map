@@ -1,18 +1,27 @@
 import { useState } from 'react';
-import { Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { Alert, Linking, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AppUpdates } from '../updates/AppUpdates';
 import { useAuth } from './AuthProvider';
 import { Avatar } from './Avatar';
 import { BackButton } from './BackButton';
 import { displayName, formatSince, initialOf } from './copy';
 import type { Session } from './deviceFlow';
-import { Icon, type IconName } from './Icon';
-import { themes, type Theme } from './theme';
+import { CenteredAlert, Group, Row, SectionTitle } from './rows';
+import { themes } from './theme';
 
-// The Settings page picked in #316 (G-a): profile, Account, and Sign out alone at the bottom.
-// The Preferences rows (Notifications, Desktop) arrive with #225 and #224.
-export function SettingsScreen({ session, onBack }: { session: Session; onBack: () => void }) {
+// The Settings page picked in #316 (G-a): profile, Account, Preferences, and Sign out alone at the bottom.
+// Preferences holds #224's Desktop row; the Notifications row arrives with #234.
+export function SettingsScreen({
+  session,
+  onBack,
+  desktop,
+}: {
+  session: Session;
+  onBack: () => void;
+  desktop: { sub: string; onPress: () => void };
+}) {
   const { signOut } = useAuth();
   const t = themes[useColorScheme() === 'dark' ? 'dark' : 'light'];
   const [confirming, setConfirming] = useState(false);
@@ -61,6 +70,12 @@ export function SettingsScreen({ session, onBack }: { session: Session; onBack: 
           />
         </Group>
 
+        <SectionTitle t={t}>Preferences</SectionTitle>
+        <Group t={t}>
+          <Row t={t} icon="desktop" title="Desktop" sub={desktop.sub} trailing="chevron" onPress={desktop.onPress} />
+        </Group>
+
+        <AppUpdates />
         <View style={styles.gap} />
         <Group t={t}>
           <Row
@@ -73,95 +88,17 @@ export function SettingsScreen({ session, onBack }: { session: Session; onBack: 
           />
         </Group>
       </ScrollView>
-      <SignOutAlert
+      <CenteredAlert
         t={t}
-        login={session.login}
         visible={confirming}
+        title="Sign out?"
+        body={`Wayfinder will forget @${session.login}’s GitHub sign-in on this phone.`}
+        ok="Sign out"
+        danger
         onCancel={() => setConfirming(false)}
         onConfirm={() => void confirmSignOut()}
       />
     </SafeAreaView>
-  );
-}
-
-function SectionTitle({ t, children }: { t: Theme; children: string }) {
-  return (
-    <Text style={[styles.sectionTitle, { color: t.textMuted }]} accessibilityRole="header">
-      {children.toUpperCase()}
-    </Text>
-  );
-}
-
-function Group({ t, children }: { t: Theme; children: React.ReactNode }) {
-  return <View style={[styles.group, { backgroundColor: t.surface, borderColor: t.hairline }]}>{children}</View>;
-}
-
-function Row(props: {
-  t: Theme;
-  icon: IconName;
-  title: string;
-  sub?: string;
-  trailing?: IconName;
-  danger?: boolean;
-  onPress?: () => void;
-}) {
-  const { t, icon, title, sub, trailing, danger, onPress } = props;
-  const content = (
-    <>
-      <Icon name={icon} color={danger ? t.stateFailed : t.textSecondary} />
-      <View style={styles.rowMain}>
-        <Text style={[styles.rowTitle, { color: danger ? t.stateFailed : t.textPrimary }]}>{title}</Text>
-        {sub ? (
-          <Text style={[styles.rowSub, { color: t.textMuted }]} numberOfLines={1}>
-            {sub}
-          </Text>
-        ) : null}
-      </View>
-      {trailing ? <Icon name={trailing} color={t.textMuted} size={18} /> : null}
-    </>
-  );
-  const rowStyle = [styles.row, { borderTopColor: t.gridline }];
-  return onPress ? (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      style={({ pressed }) => [rowStyle, pressed && { backgroundColor: t.wash }]}
-    >
-      {content}
-    </Pressable>
-  ) : (
-    <View style={rowStyle}>{content}</View>
-  );
-}
-
-// B-confirm from #316: a centred card with Cancel and Sign out side by side.
-function SignOutAlert(props: { t: Theme; login: string; visible: boolean; onCancel: () => void; onConfirm: () => void }) {
-  const { t, login, visible, onCancel, onConfirm } = props;
-  return (
-    <Modal transparent visible={visible} animationType="fade" onRequestClose={onCancel}>
-      <View style={styles.scrim}>
-        <View style={[styles.alert, { backgroundColor: t.surface }]} accessibilityViewIsModal>
-          <Text style={[styles.alertTitle, { color: t.textPrimary }]} accessibilityRole="header">
-            Sign out?
-          </Text>
-          <Text style={[styles.alertBody, { color: t.textSecondary }]}>
-            Wayfinder will forget @{login}’s GitHub sign-in on this phone.
-          </Text>
-          <View style={[styles.alertActions, { borderTopColor: t.gridline }]}>
-            <Pressable onPress={onCancel} accessibilityRole="button" style={styles.alertButton}>
-              <Text style={[styles.alertLabel, { color: t.accentText }]}>Cancel</Text>
-            </Pressable>
-            <Pressable
-              onPress={onConfirm}
-              accessibilityRole="button"
-              style={[styles.alertButton, { borderLeftWidth: 1, borderLeftColor: t.gridline }]}
-            >
-              <Text style={[styles.alertLabel, styles.alertStrong, { color: t.stateFailed }]}>Sign out</Text>
-            </Pressable>
-          </View>
-        </View>
-      </View>
-    </Modal>
   );
 }
 
@@ -174,28 +111,5 @@ const styles = StyleSheet.create({
   profile: { alignItems: 'center', paddingTop: 12, paddingBottom: 4 },
   name: { marginTop: 10, marginBottom: 2, fontSize: 20, fontWeight: '600' },
   login: { fontSize: 13.5 },
-  sectionTitle: { marginTop: 22, marginBottom: 8, marginHorizontal: 4, fontSize: 13, fontWeight: '600', letterSpacing: 0.52 },
   gap: { height: 24 },
-  group: { borderWidth: 1, borderRadius: 14, overflow: 'hidden' },
-  row: {
-    minHeight: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 10,
-    paddingLeft: 14,
-    paddingRight: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  rowMain: { flex: 1, minWidth: 0 },
-  rowTitle: { fontSize: 15.5, fontWeight: '500', lineHeight: 20 },
-  rowSub: { marginTop: 2, fontSize: 13 },
-  scrim: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0, 0, 0, 0.32)' },
-  alert: { width: 280, borderRadius: 16, overflow: 'hidden' },
-  alertTitle: { marginTop: 20, marginHorizontal: 16, marginBottom: 4, fontSize: 17, fontWeight: '600', textAlign: 'center' },
-  alertBody: { marginHorizontal: 16, marginBottom: 18, fontSize: 14, textAlign: 'center' },
-  alertActions: { flexDirection: 'row', borderTopWidth: 1 },
-  alertButton: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  alertLabel: { fontSize: 16 },
-  alertStrong: { fontWeight: '600' },
 });

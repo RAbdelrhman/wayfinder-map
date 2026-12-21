@@ -19,6 +19,52 @@ deliverables. A closed prototype ticket does not mean its native screens shipped
 | 1.3.2 / 10 | Clean source `48b382aa4bad093d68cc235e557ba3ee1fe8f985` | Samsung SM-S936U, USB upgrade succeeded on 2026-10-30; Android confirms 1.3.2/code 10. Sign-in retained. RepoID filtering, MapID #217, TicketID #366, pinned and newest PrototypeID links, page/item selection and a Wayfinder Activity link into this exact T3 thread passed on the phone. | Object-ID destinations and review fixes. Fixed canvas revisions work without a current branch; explicit boards prove ticket identity from pinned config; offline fallback cannot substitute another revision or board. Includes the 1.3.0 canvas viewer. T3 chat still requires the companion T3 client update. |
 | 1.3.3 / 11 | Clean source `34d5530c06f7d0bd28ea6f9772d19bd73d7de1d1` | Native build passed in 11m 59s. Samsung USB upgrade succeeded at 2026-10-30 06:29 UTC; Android confirms 1.3.3/code 11. Existing session retained; pinned R1 canvas and page/item, live #366 Activity and its link into the exact T3 conversation passed. | Retains a manifest beside each revision's files, reads pinned manifests from their revision, and changes the newest pointer only for newest opens. Two regression cases prove saved A survives newest B and an unsaved pin never substitutes B. Physical offline recovery is Not Verified. |
 | 1.4.0 / 12 | Clean source `8eef6caa8aaced2cc077597e8d431b0f6240ba34` | Native build passed in 9m 27s. Samsung USB upgrade succeeded on 2026-10-30; Android confirms 1.4.0/code 12 and GitHub sign-in is retained. Domain ownership is verified by Android, but its user preference lists this host as disabled. USB then disconnected; enabling that preference and stock-T3 click acceptance remain pending. | Exact-origin HTTPS destinations, Android verified App Link intent filters, iOS associated-domain configuration and stock-T3-compatible ready prompts. Public Android association file is live and matches the signing certificate. |
+| 1.5.0 / 13 | Local source `430c7497` | Local archive only. No confirmed installation or publication. | Intermediate pairing and starts build. |
+| 1.6.0 / 14 | Clean source `b1359d6f6ac90898f1c5ea225c5f97be8fdeb792` | ARM64 assembly and signature verification passed. No physical phone installation recorded. | GitHub session recovery, Maps and Prototypes, touch feedback, paired starts and read-only sessions, Android updates. |
+
+### Android 1.6.1
+
+The latest [1.6.1 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.1-86a504f/Wayfinder-1.6.1-86a504fc-5de4380479784188bb4c23d1ca02fa45-arm64.apk)
+is version code 15 from clean source `86a504fc875e633ccf4d0b4644ffcec0ccb1771c`.
+Its SHA-256 is `cdd82233a719fbd6813d440db5f2403e770ef18401f7c48c64ed4c3549de3d29`.
+It retains the previous Android package and signer. Build and signature checks
+passed. Physical phone installation remains unverified.
+
+Use this version for paired starts. It prevents overlapping writes from
+recovering a failed enqueue, preserves confirmed starts on storage failure
+and retries missing session history. It also prioritizes newer links during
+reconnection and handles nested preview URLs and canvas download budgets.
+
+### Android 1.6.0
+
+The personal [1.6.0 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.0-b1359d6/Wayfinder-1.6.0-b1359d6f-e2e4e175ef6f4bb09e3814f6064d4fad-arm64.apk)
+uses the same signing certificate and package as 1.4.0. Its SHA-256 is
+`a5e9b58440ae8793fdcbc9f6c3a73e7c418d01c3f074f2ae879e8dc2cf4b198d`.
+Install it over the existing app to keep local data. A session that GitHub
+has rejected needs a new device approval. See [sign-in recovery](mobile-sign-in.md).
+
+For subsequent builds, open **Settings > App updates > Check for updates**.
+The same check is on the sign-in screen. Choose **Update** and confirm the
+Android installer. If Android requests permission, allow Wayfinder to install
+updates, return to the app and choose **Update** again.
+
+The updater reads public GitHub releases, including mobile prereleases. Publish
+the clean archive as generated with tag `mobile-vX.Y.Z-<commit>` using at least
+seven commit characters matching the archive. Increase both version and
+versionCode. Keep the package, signing certificate and ARM64 architecture.
+The app checks the GitHub asset digest and Android package before opening the
+installer. It never sends the GitHub sign-in to the download service.
+
+The mobile viewer rendered 58 options across five pages of a live GitHub
+board in Chrome. An Android x86 emulator harness rendered the first option,
+selected an element and retained a note across a force-stop. The regular x86
+build installed over that harness recognized a rejected test sign-in after
+an offline restart and completed a public update check. These checks used a
+test identity. Standalone boards without a GitHub issue support copy
+and share. Posting feedback to GitHub requires an issue and confirmation.
+Desktop session history is read-only. Auto map and Start next remain on desktop.
+
+### Earlier physical device checks
 
 The packaged 1.4.0 APK is
 `C:/Users/supie/Downloads/Wayfinder-Mobile/Wayfinder-1.4.0-8eef6caa-77e4a48d73434ffdb0a3b4cd75831251-arm64.apk`,
@@ -227,10 +273,8 @@ map author and public visibility before including any followed map. Local mobile
 follows use the same format in AsyncStorage key `wayfinder.follows.v1`. Automatic
 desktop-to-phone follow synchronization has not been implemented; do not claim it.
 
-Pairing, start/watch sessions, pushes and the mobile canvas viewer retain their
-own implementation tickets. #229 does not add prototype-only placeholders for
-those controls. #224's unresolved start/watch choices do not require Ramon to
-reselect the approved #223 browsing screens.
+Pairing and ticket starts require a compatible, reachable Wayfinder desktop.
+The phone can read a paired session. Replies and approvals stay in T3.
 
 ## Verification required for a new build
 

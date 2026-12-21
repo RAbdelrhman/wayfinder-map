@@ -22,6 +22,8 @@ import {
 } from './components';
 import { routeRef } from './MapScreen';
 import { Markdown } from './Markdown';
+import { WatchSession, useWatch } from '../desktop/WatchSession';
+import { StartDock } from '../desktop/StartDock';
 import { isMapDetail, isTicketDetail } from './validate';
 
 export function TicketScreen() {
@@ -38,7 +40,7 @@ export function TicketScreen() {
       ? `${ref.repo.toLowerCase()}#${mapNumber}`
       : null;
   const t = useTheme();
-  const [tab, setTab] = useState<'overview' | 'links' | 'activity'>('overview');
+  const [tab, setTab] = useState<'overview' | 'links' | 'activity' | 'session'>('overview');
   const load = useCallback(
     async (signal: AbortSignal) => {
       if (parentKey && mapNumber) {
@@ -90,6 +92,30 @@ export function TicketScreen() {
   );
   const detail = resource.data;
   const ticket = detail?.ticket;
+  const watch = useWatch(
+    { repo: ref.repo, map: mapNumber ?? 0, ticket: ref.number },
+    !!parentKey && ticket?.number === ref.number,
+    tab === 'session',
+  );
+  const tabs = detail && (
+    <Tabs
+      tabs={[
+        { key: 'overview', label: 'Overview' },
+        {
+          key: 'links',
+          label: `Links ${detail.needs.length + detail.unblocks.length}`,
+        },
+        {
+          key: 'activity',
+          label: `Activity ${detail.comments.length}`,
+        },
+        ...(watch.known ? [{ key: 'session' as const, label: 'Session' }] : []),
+      ]}
+      selected={tab === 'session' && !watch.known ? 'overview' : tab}
+      onSelect={setTab}
+      label="Ticket sections"
+    />
+  );
   const openTicket = (number: number) =>
     router.push({
       pathname: '/ticket',
@@ -116,6 +142,12 @@ export function TicketScreen() {
         onBack={back}
         url={`https://github.com/${ref.repo}/issues/${ref.number}`}
       />
+      {tab === 'session' && watch.known ? (
+        <>
+          {tabs}
+          <WatchSession key={watch.key + (watch.data?.threadId ?? '')} watch={watch} />
+        </>
+      ) : <>
       <ResourceBody resource={resource} warnings={detail?.warnings ?? []}>
         {ticket && detail ? (
           <>
@@ -140,24 +172,9 @@ export function TicketScreen() {
               {ticket.title}
             </Text>
             <View style={{ marginHorizontal: -16 }}>
-              <Tabs
-                tabs={[
-                  { key: 'overview', label: 'Overview' },
-                  {
-                    key: 'links',
-                    label: `Links ${detail.needs.length + detail.unblocks.length}`,
-                  },
-                  {
-                    key: 'activity',
-                    label: `Activity ${detail.comments.length}`,
-                  },
-                ]}
-                selected={tab}
-                onSelect={setTab}
-                label="Ticket sections"
-              />
+              {tabs}
             </View>
-            {tab === 'overview' ? (
+            {tab === 'overview' || tab === 'session' ? (
               <>
                 {ticket.type === 'prototype' && mapNumber ? <Card>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><Icon name="prototype" color={t.textSecondary} />
@@ -268,6 +285,16 @@ export function TicketScreen() {
           </>
         ) : null}
       </ResourceBody>
+      {ticket && mapNumber && parentKey ? (
+        <StartDock
+          ticket={{ repo: ref.repo, map: mapNumber, ticket: ticket.number, title: ticket.title }}
+          state={ticket.state}
+          blockers={ticket.openBlockers}
+          watch={watch.known ? watch.status : null}
+          openSession={() => setTab('session')}
+        />
+      ) : null}
+      </>}
     </Page>
   );
 }

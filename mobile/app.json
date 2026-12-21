@@ -2,7 +2,7 @@
   "expo": {
     "name": "Wayfinder",
     "slug": "wayfinder",
-    "version": "1.4.0",
+    "version": "1.6.1",
     "scheme": "wayfinder",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -10,10 +10,11 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.abdelrhr.wayfinder",
-      "associatedDomains": ["applinks:wayfinder-links-pearl.vercel.app"]
+      "associatedDomains": ["applinks:wayfinder-links-pearl.vercel.app"],
+      "infoPlist": { "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true } }
     },
     "android": {
-      "versionCode": 12,
+      "versionCode": 15,
       "intentFilters": [{
         "action": "VIEW",
         "autoVerify": true,
@@ -41,7 +42,10 @@
       "expo-secure-store",
       "expo-router",
       "./plugins/withSharedSources",
-      ["expo-sharing", { "android": { "enabled": true, "singleShareMimeTypes": ["text/plain"] }, "ios": { "enabled": true, "activationRule": { "supportsText": true, "supportsWebURLWithMaxCount": 1 } } }]
+      "./plugins/withAppUpdates",
+      ["expo-sharing", { "android": { "enabled": true, "singleShareMimeTypes": ["text/plain"] }, "ios": { "enabled": true, "activationRule": { "supportsText": true, "supportsWebURLWithMaxCount": 1 } } }],
+      ["expo-camera", { "cameraPermission": "Wayfinder uses the camera to scan your desktop's pairing code.", "microphonePermission": false, "recordAudioAndroid": false }],
+      ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }]
     ]
   }
 }

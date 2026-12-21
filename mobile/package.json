@@ -1,11 +1,13 @@
 {
   "name": "wayfinder-mobile",
-  "version": "1.4.0",
+  "version": "1.6.1",
   "main": "index.ts",
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
     "acorn": "^8.19.0",
     "expo": "~57.0.26",
+    "expo-build-properties": "~57.0.22",
+    "expo-camera": "~57.0.6",
     "expo-clipboard": "~57.0.2",
     "expo-constants": "~57.0.22",
     "expo-file-system": "~57.0.7",

@@ -14,6 +14,7 @@ export function canvasData(source: string): Data | null {
   if (source.length > 1_000_000) return null;
   let steps = 0;
   const root = new Map<string, Value>();
+  const omitted = new WeakMap<Map<string, Value>, Set<string>>();
   const windowData: Data = Object.create(null) as Data;
   root.set('window', windowData);
   function assertNoWrites(value: unknown, depth = 0): void {
@@ -25,7 +26,10 @@ export function canvasData(source: string): Data | null {
     for (const child of Object.values(value)) assertNoWrites(child, depth + 1);
   }
   function bind(pattern: Pattern, value: Value, scope: Map<string, Value>): void {
-    if (pattern.type === 'Identifier') scope.set(pattern.name, value);
+    if (pattern.type === 'Identifier') {
+      omitted.get(scope)?.delete(pattern.name);
+      scope.set(pattern.name, value);
+    }
     else if (pattern.type === 'AssignmentPattern') bind(pattern.left, value === undefined ? read(pattern.right, scope) : value, scope);
     else if (pattern.type === 'ArrayPattern' && Array.isArray(value))
       pattern.elements.forEach((element, index) => { if (element) bind(element, value[index], scope); });
@@ -33,7 +37,12 @@ export function canvasData(source: string): Data | null {
   function call(formula: Value, args: Value[], depth: number): Value {
     if (!(formula instanceof Formula)) throw new Error('Unsupported canvas call');
     const scope = new Map(formula.scope);
-    formula.node.params.forEach((param, index) => bind(param, args[index], scope));
+    const missing = new Set(omitted.get(formula.scope));
+    omitted.set(scope, missing);
+    formula.node.params.forEach((param, index) => {
+      bind(param, args[index], scope);
+      if (param.type === 'Identifier' && index >= args.length) missing.add(param.name);
+    });
     if (formula.node.body.type === 'BlockStatement') throw new Error('Unsupported canvas function body');
     return read(formula.node.body, scope, depth + 1);
   }
@@ -116,7 +125,10 @@ export function canvasData(source: string): Data | null {
       }
       case 'ConditionalExpression': {
         const condition = next(node.test);
-        if (condition === undefined) throw new Error('Unresolved canvas condition');
+        // An omitted optional parameter is known to be falsy. Unknown lookups
+        // still withhold the entire catalog, including any earlier choices.
+        if (condition === undefined && !(node.test.type === 'Identifier' && omitted.get(scope)?.has(node.test.name)))
+          throw new Error('Unresolved canvas condition');
         return next(condition ? node.consequent : node.alternate);
       }
       case 'CallExpression': {
@@ -127,7 +139,7 @@ export function canvasData(source: string): Data | null {
         if (node.callee.type === 'MemberExpression') {
           const value = next(node.callee.object);
           const key = node.callee.computed ? next(node.callee.property) : node.callee.property.type === 'Identifier' ? node.callee.property.name : undefined;
-          if (Array.isArray(value) && key === 'map') return value.map((item, index) => call(args[0], [item, index], depth + 1));
+          if (Array.isArray(value) && key === 'map') return value.map((item, index) => call(args[0], [item, index, value], depth + 1));
           if (Array.isArray(value) && key === 'join' && value.every(scalar) &&
             (args[0] === undefined || typeof args[0] === 'string')) {
             const separator = args[0] ?? ',';

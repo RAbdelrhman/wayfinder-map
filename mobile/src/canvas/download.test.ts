@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { downloadCanvas } from './download';
+import { describe, expect, it, vi } from 'vitest';
+import { downloadCanvasRequest } from './source';
+import { CANVAS_LIMITS, downloadCanvas } from './download';
 import type { CanvasStorage } from './download';
 import { allowedCanvasNavigation, canvasHost } from './host';
 import { embeddedCanvas } from './embed';
@@ -25,6 +26,104 @@ function fixture(extra: Record<string, string> = {}) {
   return { source, storage, stored, tree };
 }
 const ref = { repo: 'owner/repo', mapNumber: 217, ticket: 366, branch: 'prototype/366-replies', sha: 'a'.repeat(40) };
+
+describe('canvas source selection', () => {
+  it('counts rejected configs against the byte budget before saving more candidates', async () => {
+    const wrong = 'window.CANVAS={ticket:999};';
+    const f = fixture({
+      'prototypes/366-replies/config.js': wrong,
+      'prototypes/366-second/index.html': '',
+      'prototypes/366-second/config.js': wrong,
+    });
+    const previous = CANVAS_LIMITS.bytes;
+    try {
+      CANVAS_LIMITS.bytes = wrong.length;
+      await expect(downloadCanvas(f.source, f.storage, ref, new AbortController().signal)).rejects.toThrow('too large');
+      expect([...f.stored.keys()]).toEqual(['prototypes/366-replies/config.js']);
+    } finally {
+      CANVAS_LIMITS.bytes = previous;
+    }
+  });
+  const signal = new AbortController().signal;
+  const request = { repo: ref.repo, mapNumber: ref.mapNumber, ticket: ref.ticket };
+  const branch = { branch: ref.branch, sha: ref.sha };
+  const empty = { branch: 'prototype/366-old', sha: 'b'.repeat(40) };
+  function discovery(extra: Record<string, string> = {}) {
+    const f = fixture(extra);
+    const api = {
+      ...f.source,
+      prototypeRefs: vi.fn(async () => [empty, branch]),
+      prototypeHead: vi.fn(async () => ({ branch: 'trunk', sha: ref.sha })),
+      prototypeTree: vi.fn(async (_repo: string, sha: string) => sha === empty.sha ? [] : f.tree),
+    };
+    return { api, files: () => f.storage };
+  }
+  it('tries the next ticket branch, then the actual default branch for retained boards', async () => {
+    const { api, files } = discovery();
+    expect(await downloadCanvasRequest(api, files, request, signal)).toMatchObject(branch);
+    expect(api.prototypeHead).not.toHaveBeenCalled();
+    api.prototypeRefs.mockResolvedValue([empty]);
+    expect(await downloadCanvasRequest(api, files, request, signal)).toMatchObject({ branch: 'trunk', sha: ref.sha });
+    expect(api.prototypeHead).toHaveBeenCalledWith(ref.repo, undefined, signal);
+  });
+  it('never redirects a pin or retries GitHub failures as absent boards', async () => {
+    const { api, files } = discovery();
+    expect(await downloadCanvasRequest(api, files, { ...request, revision: ref.sha.toUpperCase() }, signal))
+      .toMatchObject({ sha: ref.sha, branch: 'prototype/366' });
+    await expect(downloadCanvasRequest(api, files, { ...request, revision: 'invalid' }, signal)).rejects.toThrow('Invalid prototype revision');
+    await expect(downloadCanvasRequest(api, files, { ...request, revision: empty.sha }, signal)).rejects.toThrow('No canvas');
+    expect(api.prototypeRefs).not.toHaveBeenCalled();
+    const failure = Object.assign(new Error('Unauthorized'), { status: 401 });
+    api.prototypeTree.mockRejectedValueOnce(failure);
+    await expect(downloadCanvasRequest(api, files, request, signal)).rejects.toBe(failure);
+    expect(api.prototypeHead).not.toHaveBeenCalled();
+  });
+  it('skips wrong config identities and never redirects a named board', async () => {
+    const board = 'prototypes/366-replies/index.html';
+    const { api, files } = discovery({
+      'prototypes/366-replies/config.js': 'window.CANVAS={ticket:999};',
+      'prototypes/366-next/index.html': '',
+      'prototypes/366-next/config.js': 'window.CANVAS={ticket:366,pages:[{items:[{id:"A",src:"view.html"}]}]};',
+      'prototypes/366-next/view.html': 'view',
+    });
+    expect((await downloadCanvasRequest(api, files, request, signal)).board).toBe('prototypes/366-next/index.html');
+    await expect(downloadCanvasRequest(api, files, { ...request, board }, signal)).rejects.toThrow('No canvas');
+  });
+  it('distinguishes unsupported config syntax from an absent board', async () => {
+    const { api, files } = discovery({ 'prototypes/366-replies/config.js': 'window.CANVAS=unknown();' });
+    await expect(downloadCanvasRequest(api, files, request, signal)).rejects.toThrow('configuration could not be read');
+    expect(api.prototypeHead).not.toHaveBeenCalled();
+  });
+  it('opens issue-free standalone pins only for the named branch folder and a ticket-free config', async () => {
+    const standalone = { repo: ref.repo, branch: 'prototype/sample', board: 'prototypes/sample/index.html', revision: ref.sha };
+    const data = {
+      [standalone.board]: '<html></html>',
+      'prototypes/sample/config.js': 'window.CANVAS={pages:[{items:[{id:"A",src:"view.html"}]}]};',
+      'prototypes/sample/view.html': 'view',
+    };
+    const { api, files } = discovery(data);
+    const result = await downloadCanvasRequest(api, files, standalone, signal);
+    expect(result.board).toBe(standalone.board);
+    expect(result.ticket).toBeUndefined();
+    expect(api.prototypeHead).not.toHaveBeenCalled();
+    expect(api.prototypeRefs).not.toHaveBeenCalled();
+    for (const change of [{ branch: 'prototype/366-sample', board: 'prototypes/366-sample/index.html' },
+      { branch: 'prototype/other' }, { repo: '../repo' }, { board: 'prototypes/../index.html' }, { revision: 'HEAD' }])
+      await expect(downloadCanvasRequest(api, files, { ...standalone, ...change }, signal)).rejects.toThrow('Invalid');
+    const foreign = discovery({ ...data, 'prototypes/sample/config.js': 'window.CANVAS={ticket:366};' });
+    await expect(downloadCanvasRequest(foreign.api, foreign.files, standalone, signal)).rejects.toThrow('No canvas');
+  });
+  it('binds verified unparented issues to their exact branch, folder and declared ticket', async () => {
+    const { api, files } = discovery();
+    const standalone = { repo: ref.repo, branch: ref.branch, board: 'prototypes/366-replies/index.html', issue: 366 };
+    api.prototypeHead.mockResolvedValue(branch);
+    expect(await downloadCanvasRequest(api, files, standalone, signal)).toMatchObject(branch);
+    expect(api.prototypeHead).toHaveBeenCalledWith(ref.repo, ref.branch, signal);
+    expect(api.prototypeRefs).not.toHaveBeenCalled();
+    await expect(downloadCanvasRequest(api, files, { ...standalone, issue: 367 }, signal)).rejects.toThrow('Invalid');
+    await expect(downloadCanvasRequest(api, files, { ...standalone, issue: null }, signal)).rejects.toThrow('Invalid');
+  });
+});
 
 describe('native canvas downloads', () => {
   it('accepts a directly linked archived board by its config identity, and rejects another ticket’s config', async () => {

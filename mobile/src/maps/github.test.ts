@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GithubError, MobileGithub } from './github';
+import { GithubError, GithubNetworkError, MobileGithub } from './github';
 
 function raw(number: number, patch: Record<string, unknown> = {}) {
   return {
@@ -465,4 +465,53 @@ describe('mobile GitHub maps', () => {
     }));
     await expect(malformed.api.maps('me')).rejects.toThrow('unreadable issue');
   });
+});
+
+it('encodes the default branch per segment and verifies the original ref', async () => {
+  const sha = 'a'.repeat(40);
+  const api = new MobileGithub('token', async url => {
+    if (String(url).endsWith('/repos/me/project')) return Response.json({ default_branch: 'release+mobile' });
+    expect(String(url)).toBe('https://api.github.com/repos/me/project/git/ref/heads/release%2Bmobile');
+    return Response.json({ ref: 'refs/heads/release+mobile', object: { sha } });
+  });
+  expect(await api.prototypeHead('me/project', undefined)).toEqual({ branch: 'release+mobile', sha });
+});
+
+it.each(['abort', 'deadline'])('leaves the shared profile check on caller %s', async mode => {
+  vi.useFakeTimers();
+  try {
+    let finish!: (response: Response) => void;
+    const profile = new Promise<Response>(resolve => { finish = resolve; });
+    let checks = 0;
+    let verified = false;
+    let profileSignal: AbortSignal | null | undefined;
+    const api = new MobileGithub('token', async (url, init) => {
+      if (String(url).endsWith('/user')) {
+        checks++;
+        profileSignal = init?.signal;
+        return profile;
+      }
+      if (String(url).endsWith('/first')) await new Promise(resolve => setTimeout(resolve, 18_000));
+      return verified ? Response.json({ ok: true }) : new Response('', { status: 401 });
+    }, vi.fn());
+    const caller = new AbortController();
+    const first = api.githubRead('/first', caller.signal);
+    await vi.advanceTimersByTimeAsync(18_000);
+    const second = api.githubRead('/second');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(checks).toBe(1);
+    const rejected = mode === 'abort'
+      ? expect(first).rejects.toMatchObject({ name: 'AbortError' })
+      : expect(first).rejects.toBeInstanceOf(GithubNetworkError);
+    if (mode === 'abort') caller.abort();
+    else await vi.advanceTimersByTimeAsync(2_000);
+    await rejected;
+    expect(profileSignal?.aborted).toBe(false);
+    verified = true;
+    finish(Response.json({ login: 'me' }));
+    await expect(second).resolves.toEqual({ ok: true });
+    expect(checks).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });
