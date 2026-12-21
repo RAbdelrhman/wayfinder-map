@@ -90,7 +90,7 @@ export async function downloadCanvas(source: CanvasSource, storage: CanvasStorag
       await fetchFile(file);
       if (/\.(?:html?|js|css|json)$/i.test(path)) {
         const text = await storage.text(path);
-        pending.push(...assetReferences(path, text));
+        pending.push(...assetReferences(path, text, blobs));
       }
       progress(files.size, bytes);
     }));

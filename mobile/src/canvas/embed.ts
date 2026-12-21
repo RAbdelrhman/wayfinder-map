@@ -1,4 +1,4 @@
-import { relativeAsset } from './package';
+import { isolatedCanvasHtml, numberedFiles, numberedImage, relativeAsset } from './package';
 
 export type CanvasAssets = Record<string, { text?: string; base64?: string; mime: string }>;
 export const assetMime = (path: string): string => ({ html: 'text/html', htm: 'text/html', css: 'text/css', js: 'text/javascript',
@@ -7,10 +7,11 @@ export const assetMime = (path: string): string => ({ html: 'text/html', htm: 't
 
 /** Makes repository resources self-contained so the WebView needs no filesystem or network access. */
 export function embeddedCanvas(assets: CanvasAssets, board: string, src: string, theme: 'light' | 'dark'): string {
+  const ancestors = new Set<string>();
   const resolve = (from: string, value: string, depth: number): string | null => {
     const path = relativeAsset(from, value);
     const asset = path ? assets[path] : null;
-    if (!asset || !path || depth > 5) return null;
+    if (!asset || !path || depth > 5 || ancestors.has(path)) return null;
     if (asset.mime === 'text/html') return document(path, new URL(value, 'https://canvas.invalid/').search, depth + 1);
     if (asset.mime === 'text/css' && asset.text !== undefined) return `data:text/css;charset=utf-8,${encodeURIComponent(css(path, asset.text, depth + 1))}`;
     return asset.base64 !== undefined ? `data:${asset.mime};base64,${asset.base64}`
@@ -22,11 +23,32 @@ export function embeddedCanvas(assets: CanvasAssets, board: string, src: string,
     }).replace(/@import\s+(["'])([^"']+)\1/g, (original: string, _quote: string, value: string) => {
       const target = resolve(path, value, depth); return target ? `@import url("${target}")` : original;
     });
-  const script = (path: string, text: string, depth: number): string => text.replace(/(["'])([^"'\r\n]+\.(?:html?|css|svg|png|jpe?g|webp|gif)(?:[?#][^"'\r\n]*)?)\1/gi,
-    (original: string, _quote: string, value: string) => { const target = resolve(path, value, depth); return target ? JSON.stringify(target) : original; });
+  const script = (path: string, text: string, depth: number): string => text
+    .replace(/(["'])([^"'\r\n]+\.(?:html?|css|svg|png|jpe?g|webp|gif)(?:[?#][^"'\r\n]*)?)\1/gi,
+      (original: string, _quote: string, value: string) => {
+        if (value.includes('${')) return original;
+        const target = resolve(path, value, depth);
+        return target ? JSON.stringify(target) : original;
+      })
+    // Keep computed query parameters in the authored template. Encoding the
+    // expressions into the data URL would freeze every preview at its default.
+    .replace(/(`|\bsrc=["'])([\w./-]+\.html?)\?(?=[^`"'\s]*\$\{)/gi,
+      (original: string, start: string, file: string) => {
+        const target = resolve(path, file, depth);
+        return target ? start + target + '&' : original;
+      })
+    .replace(numberedImage, (original: string, attr: string, prefix: string, variable: string, suffix: string) => {
+      const sources: Record<string, string> = {};
+      for (const number of numberedFiles(path, prefix, suffix, Object.keys(assets)).keys()) {
+        const target = resolve(path, prefix + number + suffix, depth);
+        if (target) sources[number] = target;
+      }
+      return Object.keys(sources).length ? attr + '${(' + JSON.stringify(sources) + ')[' + variable + ']}' : original;
+    });
   const document = (path: string, search: string, depth: number): string => {
     if (depth > 5 || assets[path]?.text === undefined) throw new Error('The canvas contains an unsupported nested option.');
-    let html = assets[path].text;
+    ancestors.add(path);
+    let html = isolatedCanvasHtml(assets[path].text);
     html = html.replace(/<script\b([^>]*?)\bsrc\s*=\s*(["'])([^"']+)\2([^>]*)>\s*<\/script\s*>/gi,
       (_original: string, before: string, _quote: string, value: string, after: string) => {
         const target = relativeAsset(path, value), code = target ? assets[target]?.text : undefined;
@@ -42,6 +64,7 @@ export function embeddedCanvas(assets: CanvasAssets, board: string, src: string,
       (original: string, attribute: string, _quote: string, value: string) => {
         const target = resolve(path, value, depth); return target ? `${attribute}="${target.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"` : original;
       });
+    ancestors.delete(path);
     const params = new URLSearchParams(search);
     params.set('theme', theme);
     // The query remains visible through location.search; its payload tail is an inert HTML comment.

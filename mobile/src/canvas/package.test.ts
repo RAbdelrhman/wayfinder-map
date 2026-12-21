@@ -20,4 +20,12 @@ describe('immutable canvas package boundaries', () => {
     expect(html).toContain("connect-src 'none'");
     expect(html).toContain("base-uri 'none'");
   });
+  it('keeps styles outside a body that a prototype can replace, including cached documents', () => {
+    const source = '<html><head><style>.app{color:red}</style></head><body>View</body></html>';
+    const html = isolatedCanvasHtml(source);
+    expect(html.indexOf('.app')).toBeLessThan(html.indexOf('<body>'));
+    expect(isolatedCanvasHtml(html)).toBe(html);
+    const legacy = html.replace(source, '</head><body>' + source + '</body></html>');
+    expect(isolatedCanvasHtml(legacy)).toBe(html);
+  });
 });
