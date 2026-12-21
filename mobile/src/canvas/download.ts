@@ -81,7 +81,7 @@ export async function downloadCanvas(source: CanvasSource, storage: CanvasStorag
     pending.push(path);
   }
   const files = new Map<string, CanvasBlob>();
-  const includers = new Map<string, string[]>();
+  const includers = new Map<string, string[]>(), scripts = new Map<string, string>();
   let bytes = 0;
   while (pending.length) {
     if (signal.aborted) throw new Error('Canvas download cancelled.');
@@ -105,9 +105,15 @@ export async function downloadCanvas(source: CanvasSource, storage: CanvasStorag
         const references = assetReferences(path, text, blobs);
         pending.push(...references);
         // A script builds paths relative to the page that runs it.
-        if (/\.html?$/i.test(path)) for (const script of references.filter(reference => /\.js$/i.test(reference)))
+        if (/\.html?$/i.test(path)) for (const script of references.filter(reference => /\.js$/i.test(reference))) {
           includers.set(script, [...includers.get(script) ?? [], path]);
-        else for (const page of includers.get(path) ?? []) pending.push(...directoryAssets(page, text, blobs.keys()));
+          // A script saved for an earlier page is not read again.
+          const code = scripts.get(script);
+          if (code !== undefined) pending.push(...directoryAssets(path, code, blobs.keys()));
+        } else {
+          scripts.set(path, text);
+          for (const page of includers.get(path) ?? []) pending.push(...directoryAssets(page, text, blobs.keys()));
+        }
       }
       progress(files.size, bytes);
     }));
