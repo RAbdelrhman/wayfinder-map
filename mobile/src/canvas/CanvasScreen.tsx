@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, PanResponder, Pressable, ScrollView, Text, useColorScheme, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, Text, useColorScheme, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { WebView } from 'react-native-webview';
@@ -10,19 +10,27 @@ import { GithubNetworkError, isGithubAccessDenied, mayViewMap, validRef } from '
 import { readCache } from '../maps/cache';
 import { isMapDetail } from '../maps/validate';
 import { Card, useTheme, openExternal } from '../maps/components';
-import { downloadCanvas } from './download';
-import { canvasFiles, removeCanvasFiles } from './files';
-import { allowedCanvasNavigation, canvasHost } from './host';
+import { canvasBranch } from '../../../src/standalone';
+import { checkStandaloneIssue } from '../gallery/discovery';
+import { CanvasStage } from './CanvasStage';
+import { feedbackComment, type Note } from './feedback';
+import { canvasFiles, removeCanvasFiles, standaloneCanvasFiles, removeStandaloneCanvasFiles } from './files';
+import { canvasHost } from './host';
 import type { CanvasPackage } from './package';
 import { embeddedCanvas } from './embed';
 import type { CanvasAssets } from './embed';
-import { canvasSourceRef, matchesCanvasRequest } from './source';
+import { downloadCanvasRequest, matchesCanvasRequest, type CanvasRequest } from './source';
 import { canvasManifests } from './manifest';
 
 export function CanvasScreen() {
-  const params = useLocalSearchParams<{ repo: string; number: string; mapNumber: string; board?: string; rev?: string; page?: string; item?: string }>();
+  const params = useLocalSearchParams<{ repo: string; number: string; mapNumber: string; branch?: string; board?: string; rev?: string; page?: string; item?: string }>();
   const repo = typeof params.repo === 'string' ? params.repo : '';
   const ticket = Number(params.number), mapNumber = Number(params.mapNumber);
+  const branch = params.branch;
+  const standalone = branch !== undefined;
+  const issue = typeof branch === 'string' ? canvasBranch(branch)?.issue ?? null : null;
+  const [newest, setNewest] = useState(false);
+  const pinned = newest ? undefined : params.rev;
   const { api, session } = useBrowse();
   const t = useTheme();
   const systemTheme = useColorScheme();
@@ -39,88 +47,95 @@ export function CanvasScreen() {
   const [notes, setNotes] = useState(false);
   const [full, setFull] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark' | null>(null);
-  const [stage, setStage] = useState({ width: 390, height: 650 });
-  const [zoomLevel, setZoom] = useState<number | null>(null);
   const frame = useRef<WebView>(null);
   const controller = useRef<AbortController | null>(null);
   const back = () => { controller.current?.abort(); if (router.canGoBack()) router.back(); else router.replace('/'); };
   useEffect(() => {
     const abort = new AbortController();
     controller.current = abort;
-    setLoading(true); setError(''); setOffline(false);
+    setLoading(true); setError(''); setOffline(false); setProgress({ files: 0, bytes: 0 });
+    setCanvas(null); setAssets(null);
     void (async () => {
-      if (!validRef({ repo, number: ticket }) || !Number.isSafeInteger(mapNumber) || mapNumber < 1)
+      if (pinned !== undefined && (typeof pinned !== 'string' || !/^[a-f\d]{40}$/i.test(pinned)))
+        throw new Error('Invalid prototype revision.');
+      if (standalone && (typeof branch !== 'string' || typeof params.board !== 'string'
+        || params.number !== undefined || params.mapNumber !== undefined)) throw new Error('Invalid standalone link.');
+      if (!standalone && (!validRef({ repo, number: ticket }) || !Number.isSafeInteger(mapNumber) || mapNumber < 1))
         throw new Error('This canvas needs its original map and ticket.');
-      if (params.rev && !/^[a-f\d]{40}$/i.test(params.rev)) throw new Error('Invalid prototype revision.');
-      const latest = canvasFiles(session.login, repo, mapNumber, ticket, 'latest');
-      const manifests = canvasManifests(sha => canvasFiles(session.login, repo, mapNumber, ticket, sha), params.rev);
+      const revisionParam = pinned ? { revision: pinned } : {};
+      const request: CanvasRequest = branch !== undefined
+        ? { repo, branch, board: params.board ?? '', issue, ...revisionParam }
+        : { repo, ticket, mapNumber, ...(params.board ? { board: params.board } : {}), ...revisionParam };
+      const files = (sha: string) => request.ticket === undefined
+        ? standaloneCanvasFiles(session.login, request, sha)
+        : canvasFiles(session.login, repo, mapNumber, ticket, sha);
+      const remove = () => request.ticket === undefined
+        ? removeStandaloneCanvasFiles(session.login, request)
+        : removeCanvasFiles(session.login, repo, mapNumber, ticket);
+      const manifests = canvasManifests(files, pinned);
       try {
-        const map = await api.map({ repo, number: mapNumber }, abort.signal, { login: session.login, follows: await followedMaps(session.login) });
-        if (!map.tickets.some(item => item.number === ticket && item.type === 'prototype')) {
-          removeCanvasFiles(session.login, repo, mapNumber, ticket);
-          throw new Error('This prototype is no longer in this map.');
+        if (standalone) {
+          if (issue !== null && !await checkStandaloneIssue(api, repo, issue, abort.signal)) {
+            remove();
+            throw new Error('This prototype is no longer standalone. Open it from its map.');
+          }
+        } else {
+          const map = await api.map({ repo, number: mapNumber }, abort.signal, { login: session.login, follows: await followedMaps(session.login) });
+          if (!map.tickets.some(item => item.number === ticket && item.type === 'prototype')) {
+            remove();
+            throw new Error('This prototype is no longer in this map.');
+          }
         }
-        const ref = await canvasSourceRef(api, repo, ticket, params.rev, abort.signal);
-        if (!ref) throw new Error('No canvas was found for this ticket.');
-        const sha = ref.sha;
-        const storage = canvasFiles(session.login, repo, mapNumber, ticket, sha);
-        const source = { prototypeTree: api.prototypeTree.bind(api),
-          prototypeBlob: async (repository: string, blob: string, signal?: AbortSignal) => {
-            const path = `blobs/${blob}.txt`;
-            if (latest.has(path)) return latest.text(path);
-            const contents = await api.prototypeBlob(repository, blob, signal);
-            latest.write(path, contents);
-            return contents;
-          } };
-        const result = await downloadCanvas(source, storage, { repo, mapNumber, ticket, branch: ref.branch, sha,
-          ...(params.board ? { board: params.board } : {}) }, abort.signal, (files, bytes) => {
+        const result = await downloadCanvasRequest(api, files, request, abort.signal, (files, bytes) => {
           if (!abort.signal.aborted) setProgress({ files, bytes });
         });
         if (abort.signal.aborted) return;
+        const data = JSON.parse(await files(result.sha).text('assets.json')) as CanvasAssets;
+        if (abort.signal.aborted) return;
         manifests.save(result);
-        setAssets(JSON.parse(await storage.text('assets.json')) as CanvasAssets);
+        setAssets(data);
         setCanvas(result);
       } catch (failure) {
         if (abort.signal.aborted) return;
         if (failure instanceof GithubNetworkError) {
           const manifest = await manifests.read();
           if (!manifest) throw failure;
-          const parent = await readCache(AsyncStorage, session.login, `map:${repo.toLowerCase()}#${mapNumber}`, isMapDetail);
-          if (!parent || !mayViewMap(parent.data, { login: session.login, follows: await followedMaps(session.login) })
-            || !parent.data.tickets.some(value => value.number === ticket)) throw failure;
+          if (!standalone) {
+            const parent = await readCache(AsyncStorage, session.login, `map:${repo.toLowerCase()}#${mapNumber}`, isMapDetail);
+            if (!parent || !mayViewMap(parent.data, { login: session.login, follows: await followedMaps(session.login) })
+              || !parent.data.tickets.some(value => value.number === ticket && value.type === 'prototype')) throw failure;
+          }
           const saved: unknown = JSON.parse(manifest);
           if (saved && typeof saved === 'object' && 'sha' in saved && typeof saved.sha === 'string'
             && /^[a-f\d]{40}$/i.test(saved.sha) && 'board' in saved && typeof saved.board === 'string') {
             // Rebuild metadata from the immutable config, rather than trusting serialized paths.
-            const cached = canvasFiles(session.login, repo, mapNumber, ticket, saved.sha);
-            const { packagePages, canvasMetadata, safeAssetPath, isCanvasForTicket } = await import('./package');
+            const cached = files(saved.sha);
+            const { packagePages, canvasMetadata, safeAssetPath, isCanvasForTicket, isStandaloneConfig } = await import('./package');
             if (!safeAssetPath(saved.board) || !matchesCanvasRequest({ sha: saved.sha, board: saved.board },
-              { ...(params.rev ? { revision: params.rev } : {}), ...(params.board ? { board: params.board } : {}) })) throw failure;
+              { ...revisionParam, ...(params.board ? { board: params.board } : {}) })) throw failure;
             const config = await cached.text(saved.board.replace(/[^/]+$/, 'config.js'));
-            if (!isCanvasForTicket(config, ticket)) throw failure;
+            if (standalone ? !isStandaloneConfig(config, issue) : !isCanvasForTicket(config, ticket)) throw failure;
             const pages = packagePages(config);
-            setAssets(JSON.parse(await cached.text('assets.json')) as CanvasAssets);
-            setCanvas({ repo, ticket, mapNumber, sha: saved.sha, board: saved.board, branch: '', ...canvasMetadata(config), pages,
+            const data = JSON.parse(await cached.text('assets.json')) as CanvasAssets;
+            if (abort.signal.aborted) return;
+            setAssets(data);
+            setCanvas({ repo, ...(standalone ? {} : { ticket, mapNumber }), sha: saved.sha, board: saved.board, branch: branch ?? '', ...canvasMetadata(config), pages,
               files: [], bytes: 0, savedAt: 'savedAt' in saved && typeof saved.savedAt === 'number' ? saved.savedAt : 0, directory: cached.uri('') });
             setOffline(true); return;
           }
         }
-        if (isGithubAccessDenied(failure)) { removeCanvasFiles(session.login, repo, mapNumber, ticket); setCanvas(null); }
+        if (isGithubAccessDenied(failure)) { remove(); setCanvas(null); }
         throw failure;
       }
     })().catch(failure => { if (!abort.signal.aborted) setError(failure instanceof Error ? failure.message : 'Couldn’t download this canvas.'); })
       .finally(() => { if (!abort.signal.aborted) setLoading(false); });
     return () => abort.abort();
-  }, [api, repo, ticket, mapNumber, session.login, params.board, params.rev, revision]);
+  }, [api, repo, ticket, mapNumber, session.login, params.board, params.number, params.mapNumber, pinned, standalone, issue, branch, revision]);
 
   const page = canvas?.pages.find(value => value.id === pageId) ?? canvas?.pages[0];
   const item = page?.items.find(value => value.id === itemId) ?? page?.items[0];
   const selected = page?.items.findIndex(value => value.id === item?.id) ?? 0;
   const resolvedTheme = theme ?? (systemTheme === 'light' ? 'light' : 'dark');
-  const fit = Math.min(stage.width / (item?.width ?? 1440), stage.height / (item?.height ?? 900), 1);
-  const fitRef = useRef(fit);
-  fitRef.current = fit;
-  useEffect(() => setZoom(null), [page?.id, item?.id, resolvedTheme]);
   const rendered = useMemo(() => {
     try { return { html: canvas && item?.src && assets ? canvasHost(embeddedCanvas(assets, canvas.board, item.src, resolvedTheme),
       item.width ?? 1440, item.height ?? 900, resolvedTheme) : null, error: '' }; }
@@ -128,23 +143,6 @@ export function CanvasScreen() {
   }, [canvas, item, assets, resolvedTheme]);
   const source = rendered.html;
   const problem = error || rendered.error;
-  const zoom = (factor: number) => { frame.current?.injectJavaScript(`window.canvasZoom(${factor});true;`);
-    setZoom(value => factor === 0 ? null : Math.max(fit, Math.min(3, (value ?? fit) * factor))); };
-  const pinchDistance = useRef(0);
-  const pinch = useMemo(() => PanResponder.create({
-    onStartShouldSetPanResponderCapture: event => event.nativeEvent.touches.length === 2,
-    onMoveShouldSetPanResponderCapture: event => event.nativeEvent.touches.length === 2,
-    onPanResponderGrant: event => { const [a, b] = event.nativeEvent.touches; pinchDistance.current = a && b ? Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY) : 0; },
-    onPanResponderMove: event => { const [a, b] = event.nativeEvent.touches; if (!a || !b) return;
-      const distance = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
-      if (pinchDistance.current) {
-        const factor = distance / pinchDistance.current;
-        frame.current?.injectJavaScript(`window.canvasZoom(${factor});true;`);
-        setZoom(value => Math.max(fitRef.current, Math.min(3, (value ?? fitRef.current) * factor)));
-      }
-      pinchDistance.current = distance;
-    },
-  }), []);
   const button = (label: string, onPress: () => void, text: string, disabled = false) => <Pressable accessibilityRole="button"
     accessibilityLabel={label} disabled={disabled} onPress={onPress}
     style={{ minWidth: 44, minHeight: 44, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.35 : 1 }}>
@@ -152,30 +150,28 @@ export function CanvasScreen() {
   const content = <View style={{ flex: 1, backgroundColor: t.plane }}>
     <StatusBar hidden={full} />
     {!full ? <View style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: t.hairline }}>
-      {button(`Back to #${ticket}`, back, `‹ #${ticket}`)}
-      <Pressable accessibilityRole="button" accessibilityLabel="Canvas pages" onPress={() => setPanel('pages')} style={{ flex: 1, padding: 8 }}>
-        <Text numberOfLines={1} style={{ color: t.textPrimary, textAlign: 'center', fontWeight: '600' }}>{page?.title ?? 'Downloading…'} ▾</Text>
-        <Text numberOfLines={1} style={{ color: t.textMuted, textAlign: 'center', fontSize: 11 }}>{canvas?.title ?? `#${ticket}’s canvas`}</Text>
+      {standalone ? button('Back to prototypes', back, '‹ Back') : button(`Back to #${ticket}`, back, `‹ #${ticket}`)}
+      <Pressable accessibilityRole="button" accessibilityLabel="Canvas pages" disabled={!canvas} onPress={() => setPanel('pages')} style={{ flex: 1, padding: 8 }}>
+        <Text numberOfLines={1} style={{ color: t.textPrimary, textAlign: 'center', fontWeight: '600' }}>{loading ? 'Downloading…' : page ? page.title + ' ▾' : 'Canvas unavailable'}</Text>
+        <Text numberOfLines={1} style={{ color: t.textMuted, textAlign: 'center', fontSize: 11 }}>{canvas?.title ?? (standalone ? repo : `#${ticket}’s canvas`)}</Text>
       </Pressable>
       {button('More', () => setPanel('more'), '···', !canvas)}
     </View> : null}
     {offline ? <Text style={{ color: t.textSecondary, padding: 8 }}>Saved on this phone · {new Date(canvas?.savedAt ?? 0).toLocaleDateString()}</Text> : null}
-    <View style={{ flex: 1 }} onLayout={event => setStage(event.nativeEvent.layout)} {...pinch.panHandlers}>
-      {source && canvas && !loading && !problem ? <WebView ref={frame} key={`${canvas.sha}:${page?.id}:${item?.id}:${resolvedTheme}`}
-        source={{ html: source }} originWhitelist={['*']}
-        javaScriptEnabled domStorageEnabled={false} sharedCookiesEnabled={false} thirdPartyCookiesEnabled={false}
-        allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
-        javaScriptCanOpenWindowsAutomatically={false} setSupportMultipleWindows
-        onShouldStartLoadWithRequest={request => allowedCanvasNavigation(request.url)}
-        onError={() => setError('Couldn’t open this option. Try again.')}
-        style={{ flex: 1, backgroundColor: t.plane }} /> : <View style={{ flex: 1, justifyContent: 'center', padding: 24 }}>
+    <View style={{ flex: 1 }}>
+      {source && canvas && !loading && !problem ? <CanvasStage
+        key={JSON.stringify([repo, canvas.board, canvas.sha, page?.id, item?.id])}
+        html={source} frame={frame} full={full}
+        feedbackKey={JSON.stringify([session.login.toLowerCase(), repo.toLowerCase(), canvas.board, canvas.sha, page?.id, item?.id])}
+        feedbackTitle={[standalone && issue === null ? repo : `${repo}#${issue ?? ticket}`, canvas.title, page?.title, item?.name, canvas.sha].join(' · ')}
+        {...(page && item && (!standalone || issue !== null) ? { onPost: async (notes: Note[]) => {
+          await api.postCanvasFeedback(repo, issue ?? ticket, feedbackComment(canvas, page, item, notes));
+        } } : {})}
+        onError={() => setError('Couldn’t open this option. Try again.')} /> : <View style={{ flex: 1, justifyContent: 'center', padding: 24 }}>
           <Card>{loading ? <><ActivityIndicator color={t.textSecondary} /><Text style={{ color: t.textPrimary, textAlign: 'center', margin: 12 }}>Downloading the canvas</Text>
             <Text style={{ color: t.textMuted, textAlign: 'center' }}>{progress.files} files · {(progress.bytes / 1024 / 1024).toFixed(1)} MB</Text>{button('Cancel download', back, 'Cancel')}</> : <>
-            <Text style={{ color: t.textPrimary }}>{problem || 'Can’t download this canvas'}</Text>{button('Try again', () => refresh(value => value + 1), 'Try again')}</>}</Card>
+            <Text style={{ color: t.textPrimary, padding: 16 }}>{problem || 'Can’t download this canvas'}</Text>{button('Try again', () => refresh(value => value + 1), 'Try again')}</>}</Card>
         </View>}
-      {source && !loading && !problem && !full && !notes ? <View style={{ position: 'absolute', bottom: 14, right: 14, flexDirection: 'row', borderRadius: 12, backgroundColor: t.surface }}>
-        {button('Zoom out', () => zoom(0.8), '−')}{button('Fit to the screen', () => zoom(0), `${Math.round((zoomLevel ?? fit) * 100)}%`)}{button('Zoom in', () => zoom(1.25), '+')}
-      </View> : null}
       {full ? <View style={{ position: 'absolute', bottom: 24, alignSelf: 'center', backgroundColor: t.surface, borderRadius: 22 }}>{button('Exit full screen', () => setFull(false), 'Exit full screen')}</View> : null}
     </View>
     {!full && canvas && page && item ? <>
@@ -201,7 +197,7 @@ export function CanvasScreen() {
             onPress={() => { setPage(option.id); setItem(''); setPanel(null); }} style={{ padding: 14 }}><Text style={{ color: t.textPrimary }}>{option.title}</Text><Text style={{ color: t.textMuted }}>{option.round} · {option.items.length} options</Text></Pressable>) : <>
             {button('Notes', () => { setNotes(value => !value); setPanel(null); }, 'Notes')}
             {button('Open on GitHub', () => { setPanel(null); if (canvas) void openExternal(`https://github.com/${repo}/tree/${canvas.sha}/${canvas.board}`); }, 'Open on GitHub')}
-            {button('Check for changes', () => { setPanel(null); refresh(value => value + 1); }, 'Check for changes')}
+            {button('Open latest version', () => { setPanel(null); setNewest(true); setPage(''); setItem(''); refresh(value => value + 1); }, 'Open latest version')}
             <View style={{ flexDirection: 'row', justifyContent: 'center' }}>{button('System theme', () => { setTheme(null); setPanel(null); }, 'System')}{button('Light theme', () => { setTheme('light'); setPanel(null); }, 'Light')}{button('Dark theme', () => { setTheme('dark'); setPanel(null); }, 'Dark')}</View>
             <Text style={{ color: t.textMuted, textAlign: 'center', padding: 8 }}>Saved on this phone · {((canvas?.bytes ?? 0) / 1024 / 1024).toFixed(1)} MB · {canvas?.files.length ?? 0} files</Text>
           </>}</ScrollView>

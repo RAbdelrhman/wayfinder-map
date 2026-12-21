@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Linking, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AppUpdates } from '../updates/AppUpdates';
 import { useAuth } from './AuthProvider';
 import { Avatar } from './Avatar';
 import { BackButton } from './BackButton';
@@ -74,6 +75,7 @@ export function SettingsScreen({
           <Row t={t} icon="desktop" title="Desktop" sub={desktop.sub} trailing="chevron" onPress={desktop.onPress} />
         </Group>
 
+        <AppUpdates />
         <View style={styles.gap} />
         <Group t={t}>
           <Row

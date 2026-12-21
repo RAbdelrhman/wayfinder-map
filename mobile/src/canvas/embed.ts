@@ -45,9 +45,119 @@ export function embeddedCanvas(assets: CanvasAssets, board: string, src: string,
     const params = new URLSearchParams(search);
     params.set('theme', theme);
     // The query remains visible through location.search; its payload tail is an inert HTML comment.
-    return `data:text/html;charset=utf-8,${encodeURIComponent(html + '<!--')}?${params.toString()}`;
+    return `data:text/html;charset=utf-8,${encodeURIComponent(html + '<script>' + pickingScript + '</script>' + '<!--')}?${params.toString()}`;
   };
   const path = relativeAsset(board, src);
   if (!path) throw new Error('Invalid canvas option.');
   return document(path, new URL(src, 'https://canvas.invalid/').search, 0);
 }
+
+// Literal JS survives Hermes bytecode and Metro minification (Function.toString does not).
+const pickingScript = String.raw`
+(() => {
+  const controls = 'button,a,label,summary,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch]';
+  function pick(start) {
+    if (!start || start.matches('input,textarea,select')) return start;
+    let svg;
+    for (let n=start; n && n.localName!=='foreignObject'; n=n.parentElement)
+      if (n.localName==='svg') svg=n;
+    if (svg) {
+      const box=svg.getBoundingClientRect();
+      if ((box.width<=64 && box.height<=64) || svg.matches('[role=img],[aria-label],[aria-labelledby]') || svg.querySelector(':scope > title')) start=svg;
+    }
+    const control=start.closest(controls);
+    for(let n=start; control && n!==control; n=n.parentElement)
+      if(!/^(inline|contents)/.test(getComputedStyle(n).display)) return start;
+    return control || start;
+  }
+  function selector(el) {
+    const parts=[];
+    for(let n=el; n && n!==document.documentElement; n=n.parentElement) {
+      if(n.id && document.querySelectorAll('#'+CSS.escape(n.id)).length===1) {
+        parts.unshift('#'+CSS.escape(n.id)); break;
+      }
+      const peers=Array.from(n.parentElement.children).filter(p=>p.localName===n.localName && p.namespaceURI===n.namespaceURI);
+      parts.unshift(CSS.escape(n.localName)+(peers.length>1 ? ':nth-of-type('+(peers.indexOf(n)+1)+')' : ''));
+    }
+    return parts.join(' > ');
+  }
+  function chain(el) {
+    const items=[];
+    let last;
+    for(let n=el; n && n!==document.body && n!==document.documentElement && items.length<13; n=n.parentElement) {
+      const box=n.getBoundingClientRect();
+      if(!box.width || !box.height || (last && ['width','height','top','left'].every(k=>Math.abs(last[k]-box[k])<=1))) continue;
+      const path=selector(n);
+      if(path.length>2000) continue;
+      const by=(n.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent).join(' ').trim();
+      const name=n.getAttribute('aria-label') || by || n.labels?.[0]?.textContent || n.getAttribute('placeholder') ||
+        n.getAttribute('alt') || n.getAttribute('title') || n.textContent.trim() || n.localName;
+      items.push({name:name.replace(/\s+/g,' ').trim().slice(0,96)||n.localName,path:[path]});
+      last=box;
+    }
+    return items;
+  }
+  let pending, marks=[], outlines=[], queued=false;
+  function draw() {
+    queued=false;
+    outlines.forEach(({el,line})=>{
+      const box=el.getBoundingClientRect();
+      Object.assign(line.style,{left:box.left+'px',top:box.top+'px',width:box.width+'px',height:box.height+'px',
+        display:box.width && box.height ? 'block':'none'});
+    });
+  }
+  function queue() { if(!queued && outlines.length){queued=true;requestAnimationFrame(draw)} }
+  const observer=new ResizeObserver(queue);
+  function render() {
+    observer.disconnect();
+    outlines.forEach(o=>o.line.remove());
+    outlines=[];
+    const children=new Map(Array.from(document.querySelectorAll('iframe'),f=>[f,[]]));
+    for(const mark of marks) {
+      let el;
+      try { el=document.querySelector(mark.path[0]); } catch { continue; }
+      if(!el) continue;
+      if(mark.path.length>1) {
+        children.get(el)?.push({path:mark.path.slice(1),active:mark.active});
+        continue;
+      }
+      const line=document.createElement('div');
+      line.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;box-sizing:border-box;outline:3px solid '+(mark.active?'#0085ff':'#ed8d00');
+      document.documentElement.append(line);
+      outlines.push({el,line});
+      observer.observe(el);
+    }
+    children.forEach((items,f)=>f.contentWindow?.postMessage({kind:'wf-marks',items},'*'));
+    draw();
+  }
+  addEventListener('scroll',queue,true);
+  addEventListener('resize',queue);
+  addEventListener('load',e=>{if(e.target instanceof HTMLIFrameElement)render()},true);
+  addEventListener('message',e=>{
+    const m=e.data;
+    if(!m) return;
+    if(e.source!==parent) {
+      if(!pending || e.source!==pending.frame.contentWindow || m.kind!=='wf-hit' || m.id!==pending.id) return;
+      const prefix=selector(pending.frame);
+      const items=m.items.slice(0,13).map(i=>({name:i.name,path:[prefix,...i.path]}));
+      parent.postMessage({kind:'wf-hit',id:m.id,items:items.concat(chain(pending.frame)).slice(0,13)},'*');
+      pending=null;
+      return;
+    }
+    if(m.kind==='wf-marks'){marks=m.items;render();return}
+    if(m.kind!=='wf-pick') return;
+    const el=document.elementFromPoint(m.x,m.y);
+    if(el instanceof HTMLIFrameElement && el.contentWindow) {
+      const b=el.getBoundingClientRect(), css=getComputedStyle(el);
+      const x=(m.x-b.left)*el.offsetWidth/b.width-el.clientLeft-parseFloat(css.paddingLeft);
+      const y=(m.y-b.top)*el.offsetHeight/b.height-el.clientTop-parseFloat(css.paddingTop);
+      if(x>=0 && y>=0 && x<el.clientWidth && y<el.clientHeight) {
+        pending={frame:el,id:m.id};
+        el.contentWindow.postMessage({kind:'wf-pick',id:m.id,x,y},'*');
+        return;
+      }
+    }
+    parent.postMessage({kind:'wf-hit',id:m.id,items:chain(pick(el))},'*');
+  });
+})();
+`;

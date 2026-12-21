@@ -31,12 +31,14 @@ const Context = createContext<Browse | null>(null);
 export function BrowseProvider({
   session,
   children,
+  rejectSession,
 }: {
   session: Session;
   children: ReactNode;
+  rejectSession: (session: Session) => void;
 }) {
   const [followRevision, setFollowRevision] = useState(0);
-  const api = useMemo(() => new MobileGithub(session.token), [session.token]);
+  const api = useMemo(() => new MobileGithub(session.token, fetch, () => rejectSession(session)), [session, rejectSession]);
   const setFollow = useCallback(
     async (ref: MapRef, follow: boolean) => {
       await updateFollow(

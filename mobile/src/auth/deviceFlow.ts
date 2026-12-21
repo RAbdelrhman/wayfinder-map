@@ -35,6 +35,8 @@ export type FailureReason = 'expired' | 'denied' | 'rejected' | 'network' | 'sto
 
 export type AuthState =
   | { phase: 'loading' }
+  | { phase: 'locked' }
+  | { phase: 'reconnect'; login: string }
   /** `signedOutLogin` is who just signed out, for the welcome screen's notice. */
   | { phase: 'signedOut'; signedOutLogin: string | null }
   | { phase: 'requesting' }
@@ -44,6 +46,10 @@ export type AuthState =
   | { phase: 'failed'; reason: FailureReason };
 
 export type AuthEvent =
+  | { type: 'locked' }
+  | { type: 'reconnectRequired'; login: string }
+  | { type: 'retryLoad' }
+  | { type: 'rejectedSession'; session: Session }
   | { type: 'sessionLoaded'; session: Session | null }
   | { type: 'start' }
   | { type: 'codeIssued'; grant: DeviceGrant }
@@ -58,13 +64,23 @@ export const initialAuthState: AuthState = { phase: 'loading' };
 /** Events that don't fit the current phase are dropped, so a late poll result can't undo a cancel or sign-out. */
 export function authReducer(state: AuthState, event: AuthEvent): AuthState {
   switch (event.type) {
+    case 'locked':
+      return state.phase === 'loading' ? { phase: 'locked' } : state;
+    case 'reconnectRequired':
+      return state.phase === 'loading' ? { phase: 'reconnect', login: event.login } : state;
+    case 'retryLoad':
+      return state.phase === 'locked' ? initialAuthState : state;
+    case 'rejectedSession':
+      return state.phase === 'signedIn' && state.session === event.session
+        ? { phase: 'reconnect', login: state.session.login } : state;
     case 'sessionLoaded':
       if (state.phase !== 'loading') return state;
       return event.session
         ? { phase: 'signedIn', session: event.session }
         : { phase: 'signedOut', signedOutLogin: null };
     case 'start':
-      return state.phase === 'signedOut' || state.phase === 'failed' ? { phase: 'requesting' } : state;
+      return state.phase === 'signedOut' || state.phase === 'failed' || state.phase === 'reconnect' || state.phase === 'locked'
+        ? { phase: 'requesting' } : state;
     case 'codeIssued':
       return state.phase === 'requesting' ? { phase: 'code', grant: event.grant } : state;
     case 'openedGitHub':

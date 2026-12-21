@@ -27,6 +27,7 @@ export type StartedTicket = TicketRef & {
 };
 
 export type TurnedDown = TicketRef & {
+  unknown?: true;
   title: string;
   at: number;
   why: string;
@@ -112,6 +113,7 @@ export function settle(
     title: start.title,
     at: context.at,
     why,
+    ...(reply.kind === 'unknown' ? { unknown: true as const } : {}),
     ...(reply.kind === 'rejected' && reply.model ? { model: true as const } : {}),
   };
   return { ...state, pending, turnedDown: [...without(state.turnedDown, start), down] };

@@ -3,7 +3,9 @@ import type { ReactNode } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
-import { AppState, Platform } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
+import { normalizeAddress } from './pairing';
+import { useBrowse } from '../maps/BrowseProvider';
 import { createDesktopClient, DesktopRevoked, DesktopUnreachable, PairRefused } from './client';
 import type { Pairing, PhoneCatalog } from './client';
 import { exactChoice, resolve } from './models';
@@ -12,8 +14,6 @@ import { sendPending, roundSummary } from './sender';
 import { cancel, dismiss, emptyState, enqueue, forget, parseState, plural, sameTicket } from './state';
 import type { DesktopNotice, DesktopState, PendingStart, TicketRef } from './state';
 
-const PAIRING_KEY = 'wayfinder.desktop.pairing';
-const STATE_KEY = 'wayfinder.desktop.state';
 const CHECK_EVERY_MS = 30_000;
 const secure = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 
@@ -59,6 +59,7 @@ function parsePairing(raw: string | null): Pairing | null {
   try {
     const v = JSON.parse(raw) as Record<string, unknown>;
     if (typeof v.address !== 'string' || typeof v.token !== 'string' || typeof v.phoneId !== 'string' || typeof v.name !== 'string' || typeof v.pairedAt !== 'number') return null;
+    if (normalizeAddress(v.address) !== v.address) return null;
     return { address: v.address, token: v.token, phoneId: v.phoneId, name: v.name, pairedAt: v.pairedAt };
   } catch {
     return null;
@@ -73,6 +74,9 @@ const phoneIdentity = () => ({
 });
 
 export function DesktopProvider({ children }: { children: ReactNode }) {
+  const login = useBrowse().session.login.toLowerCase();
+  const PAIRING_KEY = 'wayfinder.desktop.pairing.' + login;
+  const STATE_KEY = 'wayfinder.desktop.state.' + login;
   const client = useMemo(() => createDesktopClient((url, init) => fetch(url, init)), []);
   const [ready, setReady] = useState(false);
   const [pairing, setPairing] = useState<Pairing | null>(null);
@@ -83,15 +87,34 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
   const [sending, setSending] = useState<TicketRef | null>(null);
   // The latest values for async work; React state is the rendered copy.
   const live = useRef({ pairing, state });
-  const writes = useRef<Promise<void>>(Promise.resolve());
+  const writes = useRef(Promise.resolve(true));
+  const inFlight = useRef<TicketRef | null>(null);
+  const markSending = useCallback((ref: TicketRef | null) => {
+    inFlight.current = ref;
+    setSending(ref);
+  }, []);
   const busy = useRef(false);
 
   const commit = useCallback((next: DesktopState) => {
+    const previous = live.current.state;
     live.current.state = next;
     setState(next);
     const raw = JSON.stringify(next);
-    writes.current = writes.current.then(() => AsyncStorage.setItem(STATE_KEY, raw)).catch(() => undefined);
-  }, []);
+    writes.current = writes.current.then(async () => {
+      try {
+        await AsyncStorage.setItem(STATE_KEY, raw);
+        return true;
+      } catch {
+        if (live.current.state === next && previous.phoneId === next.phoneId) {
+          live.current.state = previous;
+          setState(previous);
+        }
+        Alert.alert('Couldn’t save desktop changes', 'Check the waiting list before trying again. Your last change may not have been saved.');
+        return false;
+      }
+    });
+    return writes.current;
+  }, [STATE_KEY]);
 
   useEffect(() => {
     void (async () => {
@@ -113,7 +136,8 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       setState(restored);
       setReady(true);
     })();
-  }, []);
+    return () => { live.current.pairing = null; };
+  }, [PAIRING_KEY, STATE_KEY]);
 
   /** The desktop removed this phone (#335), or a confirmed 401: forget everything of this pairing. */
   const revoked = useCallback(async () => {
@@ -129,7 +153,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         more: `${lost ? `The ${plural(lost, 'start')} waiting for it ${lost === 1 ? 'was' : 'were'} discarded. ` : ''}Pair again to start tickets from here.`,
       }),
     );
-  }, [commit]);
+  }, [commit, PAIRING_KEY]);
 
   /** Reach the desktop: refresh its catalog, then send what waits, oldest first. */
   const check = useCallback(async () => {
@@ -142,28 +166,34 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       try {
         catalog = await client.models(current);
       } catch (error) {
+        if (live.current.pairing !== current) return;
         if (error instanceof DesktopRevoked) return void (await revoked());
         setReach('offline');
         return;
       }
       if (live.current.pairing?.phoneId !== current.phoneId) return;
       const at = Date.now();
-      commit({ ...live.current.state, catalog: { data: catalog, at }, lastReachedAt: at });
+      if (!await commit({ ...live.current.state, catalog: { data: catalog, at }, lastReachedAt: at })) return;
+      if (live.current.pairing !== current) return;
       setReach('online');
       if (!live.current.state.pending.length) return;
       const out = await sendPending(client, current, live.current.state, {
         now: Date.now,
         sentLater: true,
+        onDispatch: markSending,
+        current: () => live.current.pairing === current ? live.current.state : null,
         onProgress: (next) => commit(next),
       });
+      if (live.current.pairing !== current) return;
       if (out.revoked) return void (await revoked());
-      commit(out.state);
+      if (!await commit(out.state)) return;
       const summary = roundSummary(out, current.name);
       if (summary) setToast(summary);
     } finally {
+      markSending(null);
       busy.current = false;
     }
-  }, [client, commit, revoked]);
+  }, [client, commit, revoked, markSending]);
 
   // Reach it when the app opens or comes back, and every 30 s while it is open.
   useEffect(() => {
@@ -199,30 +229,35 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         createdAt: Date.now(),
       };
       // Saved first, so a start survives the app closing mid-send.
-      commit(enqueue(live.current.state, pendingStart));
+      if (!await commit(enqueue(live.current.state, pendingStart))) return 'turned-down';
+      if (live.current.pairing !== current) return 'turned-down';
       if (reach === 'offline' || busy.current) return 'waiting';
       busy.current = true;
-      setSending(ref);
+      markSending(ref);
       try {
-        const out = await sendPending(client, current, live.current.state, { now: Date.now, only: pendingStart.requestId, sentLater: false });
+        const out = await sendPending(client, current, live.current.state, {
+          now: Date.now, only: pendingStart.requestId, sentLater: false,
+          current: () => live.current.pairing === current ? live.current.state : null,
+        });
+        if (live.current.pairing !== current) return 'turned-down';
         if (out.revoked) {
           await revoked();
           return 'turned-down';
         }
-        commit(out.state);
+        await commit(out.state);
         if (out.sent.length) {
           setReach('online');
           return 'started';
         }
-        if (out.turnedDown.length) return 'turned-down';
+        if (out.turnedDown.length || out.unknown.length) return 'turned-down';
         setReach('offline');
         return 'waiting';
       } finally {
         busy.current = false;
-        setSending(null);
+        markSending(null);
       }
     },
-    [client, commit, reach, revoked],
+    [client, commit, reach, revoked, markSending],
   );
 
   const savePairing = useCallback(
@@ -233,7 +268,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       setPairing(next);
       setReach('checking');
     },
-    [commit],
+    [commit, PAIRING_KEY],
   );
 
   const pair = useCallback<Desktop['pair']>(
@@ -248,23 +283,34 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
     const was = live.current.pairing;
     if (!was) return;
     const lost = live.current.state.pending.length;
-    // Best effort: an unreachable desktop is told nothing, and the alert said so.
-    await client.unpair(was).catch(() => undefined);
-    await SecureStore.deleteItemAsync(PAIRING_KEY, secure).catch(() => undefined);
     live.current.pairing = null;
+    try {
+      await SecureStore.deleteItemAsync(PAIRING_KEY, secure);
+      if (await SecureStore.getItemAsync(PAIRING_KEY, secure) !== null) throw new Error('Deletion failed');
+    } catch {
+      live.current.pairing = was;
+      Alert.alert('Couldn’t unpair this phone', 'Unlock the phone and try again. The pairing may still be saved.');
+      return;
+    }
     setPairing(null);
-    commit(forget(live.current.state, { tone: 'ok', text: `Unpaired ${was.name}.`, ...(lost ? { more: `Discarded ${plural(lost, 'waiting start')}.` } : {}) }));
-  }, [client, commit]);
+    const remote = await client.unpair(was).then(() => true, () => false);
+    if (live.current.pairing) return;
+    await commit(forget(live.current.state, remote
+      ? { tone: 'ok', text: `Unpaired ${was.name}.`, ...(lost ? { more: `Discarded ${plural(lost, 'waiting start')}.` } : {}) }
+      : { tone: 'warn', text: 'Removed the pairing from this phone.', more: `Couldn’t reach ${was.name}. Remove this phone there too.` }));
+  }, [client, commit, PAIRING_KEY]);
 
   const replace = useCallback<Desktop['replace']>(
     async (address, code, name) => {
       const was = live.current.pairing;
       const lost = live.current.state.pending.length;
       const { token, phoneId } = await client.pair(address, code, phoneIdentity());
-      if (was) await client.unpair(was).catch(() => undefined);
+      const removed = was ? await client.unpair(was).then(() => true, () => false) : true;
       await savePairing(
         { address, token, phoneId, name, pairedAt: Date.now() },
-        { tone: 'ok', text: `Paired with ${name}.`, more: `${was?.name ?? 'The old desktop'} is unpaired.${lost ? ` Discarded ${plural(lost, 'waiting start')}.` : ''}` },
+        { tone: removed ? 'ok' : 'warn', text: `Paired with ${name}.`, more: removed
+          ? `The old desktop is unpaired.${lost ? ` Discarded ${plural(lost, 'waiting start')}.` : ''}`
+          : `Remove this phone from ${was?.name ?? 'the previous desktop'} too.` },
       );
     },
     [client, savePairing],
@@ -287,8 +333,10 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       start,
       sending,
       cancelStart: (ref) => {
-        commit(cancel(live.current.state, ref));
-        setToast(`Cancelled. #${ref.ticket} won’t be sent.`);
+        if (isSending(inFlight.current, ref) || !live.current.state.pending.some(p => sameTicket(p, ref))) return;
+        void commit(cancel(live.current.state, ref)).then(saved => {
+          if (saved) setToast(`Removed #${ref.ticket} from the waiting list.`);
+        });
       },
       dismissTurnedDown: (ref) => commit(dismiss(live.current.state, ref)),
       tryNow: check,

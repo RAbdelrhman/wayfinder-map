@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from './AuthProvider';
+import { AppUpdates } from '../updates/AppUpdates';
 import { BackButton } from './BackButton';
 import { failureCopy, formatCountdown } from './copy';
 import type { DeviceGrant, FailureReason } from './deviceFlow';
@@ -22,11 +23,34 @@ const mono: TextStyle['fontFamily'] = Platform.select({ ios: 'Menlo', default: '
 
 // The chosen sign-in direction from #223 (S-A): a welcome with one button, then the code, then waiting for GitHub.
 export function SignInScreen() {
-  const { state, signIn, copyCodeAndOpenGitHub, cancel } = useAuth();
+  const { state, signIn, copyCodeAndOpenGitHub, cancel, retryLoad } = useAuth();
   const t = themes[useColorScheme() === 'dark' ? 'dark' : 'light'];
 
   let body;
   switch (state.phase) {
+    case 'loading':
+      body = <View style={styles.hero}><ActivityIndicator color={t.textPrimary} /></View>;
+      break;
+    case 'locked':
+    case 'reconnect':
+      body = <>
+        <View style={styles.hero} accessibilityRole="alert">
+          <Logo icon="github" background={t.textPrimary} color={t.plane} />
+          <Text style={[styles.title, { color: t.textPrimary }]}>
+            {state.phase === 'locked' ? 'Unlock your phone' : 'Reconnect GitHub'}
+          </Text>
+          <Text style={[styles.lead, { color: t.textSecondary }]}>
+            {state.phase === 'locked' ? 'We couldn’t access your saved sign-in. Unlock your phone and try again.'
+              : `GitHub no longer accepts your sign-in for @${state.login}. Sign in again to continue.`}
+          </Text>
+        </View>
+        <View style={styles.foot}>
+          {state.phase === 'locked' && <Button t={t} tone="accent" label="Try again" onPress={retryLoad} />}
+          <Button t={t} tone="dark" label="Sign in with GitHub" onPress={signIn} />
+          <AppUpdates compact />
+        </View>
+      </>;
+      break;
     case 'code':
     case 'waiting':
       body = (
@@ -80,6 +104,7 @@ function Welcome(props: { t: Theme; busy: boolean; signedOutLogin: string | null
       <View style={styles.foot}>
         <Button t={t} tone="dark" icon="github" label="Sign in with GitHub" busy={busy} onPress={onSignIn} />
         <Text style={[styles.fine, { color: t.textMuted }]}>Wayfinder reads your repos and issues through GitHub.</Text>
+        <AppUpdates compact />
       </View>
     </>
   );

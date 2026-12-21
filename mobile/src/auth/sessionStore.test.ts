@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Session } from './deviceFlow';
-import { createSessionStore, SESSION_KEY, type KeyValueStore } from './sessionStore';
+import { createSessionStore, restoreSession, SESSION_KEY, type KeyValueStore } from './sessionStore';
 
 const session: Session = { token: 'gho_abc', login: 'octocat', name: 'Mona Lisa', signedInAt: 1_000_000 };
 
@@ -16,6 +16,18 @@ function memoryStore(): KeyValueStore & { data: Map<string, string> } {
 }
 
 describe('createSessionStore', () => {
+  it('remembers confirmed rejection over restart without retaining the token or invalidating a later login', async () => {
+    const kv = memoryStore();
+    const store = createSessionStore(kv);
+    await store.save(session);
+    await store.reject(session);
+    expect(kv.data.get(SESSION_KEY)).not.toContain(session.token);
+    await expect(restoreSession(createSessionStore(kv))).rejects.toMatchObject({ login: session.login });
+    const newer = { ...session, token: 'different' };
+    await store.save(newer);
+    await store.reject(session);
+    expect(await store.load()).toEqual(newer);
+  });
   it('saves the session under one key and loads it back', async () => {
     const kv = memoryStore();
     const store = createSessionStore(kv);
@@ -40,14 +52,32 @@ describe('createSessionStore', () => {
     expect(await store.load()).toBeNull();
   });
 
-  it('treats an unreadable storage as signed out', async () => {
+  it('distinguishes locked storage from an absent session', async () => {
     const store = createSessionStore({
       ...memoryStore(),
       get: async () => {
         throw new Error('key invalidated');
       },
     });
-    expect(await store.load()).toBeNull();
+    await expect(restoreSession(store, async () => {})).rejects.toThrow('key invalidated');
+  });
+
+  it('restores a previous install after two transient keychain failures without writing', async () => {
+    const kv = memoryStore();
+    kv.data.set(SESSION_KEY, JSON.stringify(session));
+    let reads = 0;
+    const store = createSessionStore({ ...kv, get: async key => {
+      if (++reads < 3) throw new Error('locked');
+      return kv.get(key);
+    } });
+    expect(await restoreSession(store, async () => {})).toEqual(session);
+    expect(reads).toBe(3);
+    expect(kv.data.get(SESSION_KEY)).toBe(JSON.stringify(session));
+  });
+
+  it('does not claim a successful sign-in when the write was lost', async () => {
+    const store = createSessionStore({ ...memoryStore(), set: async () => {} });
+    await expect(store.save(session)).rejects.toThrow('verified');
   });
 
   it.each([
@@ -57,10 +87,11 @@ describe('createSessionStore', () => {
     ['a session without a token', JSON.stringify({ login: 'octocat', signedInAt: 1 })],
     ['a session without a login', JSON.stringify({ token: 'gho_abc', signedInAt: 1 })],
     ['a session without a sign-in time', JSON.stringify({ token: 'gho_abc', login: 'octocat' })],
-  ])('treats %s as signed out', async (_label, raw) => {
+  ])('keeps %s separate from an empty keychain', async (_label, raw) => {
     const kv = memoryStore();
     kv.data.set(SESSION_KEY, raw);
-    expect(await createSessionStore(kv).load()).toBeNull();
+    await expect(createSessionStore(kv).load()).rejects.toThrow('Unreadable');
+    expect(kv.data.get(SESSION_KEY)).toBe(raw);
   });
 
   it('lets a save failure reach the caller', async () => {

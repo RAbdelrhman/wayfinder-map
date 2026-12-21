@@ -30,6 +30,11 @@ export function normalizeAddress(input: string): string | null {
     return null;
   }
   if (url.protocol !== 'http:' || !url.hostname || url.username || url.password) return null;
+  // The desktop listener binds only a Tailscale address. Never send a pairing
+  // code or bearer token to a public HTTP endpoint from an arbitrary QR code.
+  const ip = /^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(url.hostname);
+  if (!(ip && Number(ip[1]) >= 64 && Number(ip[1]) <= 127) &&
+    !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/i.test(url.hostname)) return null;
   if (url.pathname !== '/' && url.pathname !== '') return null;
   if (url.search || url.hash) return null;
   const port = url.port || String(DESKTOP_PORT);

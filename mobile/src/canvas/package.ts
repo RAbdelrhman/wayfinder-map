@@ -2,8 +2,23 @@ import { canvasCatalog } from '../../../src/canvasCatalog';
 import { canvasData } from '../../../src/canvasData';
 import { canvasEntries, prototypeTicketNumber } from '../../../src/prototypeIdentity';
 import type { CanvasCatalogPage } from '../../../src/types';
+import { canvasBranch, standaloneRepo } from '../../../src/standalone';
 
-export type CanvasRef = { repo: string; ticket: number; mapNumber: number; branch: string; sha: string; board: string };
+export type CanvasOwner = { ticket: number; mapNumber: number } | { ticket?: never; mapNumber?: never };
+export type CanvasRef = CanvasOwner & { repo: string; branch: string; sha: string; board: string };
+export type StandaloneCanvasRequest = { repo: string; branch: string; board: string; revision?: string; issue?: number | null; ticket?: never; mapNumber?: never };
+
+export function validStandaloneCanvas({ repo, branch, board, revision, issue }: StandaloneCanvasRequest): boolean {
+  const parsed = canvasBranch(branch);
+  return standaloneRepo(repo) === repo && parsed !== null && parsed.issue === (issue ?? null) && !branch.endsWith('.lock')
+    && board === `prototypes/${parsed.slug}/index.html`
+    && (revision === undefined || /^[a-f\d]{40}$/i.test(revision));
+}
+
+export function isStandaloneConfig(source: string, issue?: number | null): boolean {
+  const config = canvasData(source);
+  return config !== null && (config.ticket ?? null) === (issue ?? null);
+}
 export type CanvasBlob = { path: string; sha: string; size: number };
 export type CanvasPackage = CanvasRef & { title: string; question: string; notes: Record<string, string>; pages: CanvasCatalogPage[]; files: CanvasBlob[]; bytes: number; savedAt: number; directory: string };
 

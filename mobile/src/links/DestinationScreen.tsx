@@ -1,3 +1,6 @@
+import { resolveStandalone } from './standalone';
+import { resolveObjectDestination } from '../../../src/objectLookup';
+import { mayViewMap } from '../maps/github';
 import { useEffect, useState } from 'react';
 import { router } from 'expo-router';
 import { followedMaps, useBrowse } from '../maps/BrowseProvider';
@@ -16,10 +19,14 @@ export function DestinationScreen({ link }: { link: ObjectLink }) {
     setError(null);
     void (async () => {
       const parsed: ObjectLink = JSON.parse(key);
-      const destination = await api.destination(parsed, { login: session.login, follows: await followedMaps(session.login) }, abort.signal);
+      const node = await api.objectNode(parsed.id, abort.signal);
+      const viewer = { login: session.login, follows: await followedMaps(session.login) };
+      const destination = await resolveObjectDestination(parsed, async () => node, async map => mayViewMap(map, viewer));
+      const route = destination ? mobileDestination(parsed, destination)
+        : parsed.kind === 'prototype' ? await resolveStandalone(api, parsed, node, abort.signal) : null;
       if (abort.signal.aborted) return;
-      if (!destination) throw new Error('This issue or repository is no longer available to your GitHub account.');
-      router.replace(mobileDestination(parsed, destination));
+      if (!route) throw new Error('This issue or repository is no longer available to your GitHub account.');
+      router.replace(route);
     })().catch(reason => { if (!abort.signal.aborted) setError(reason instanceof Error ? reason.message : 'Couldn’t reach GitHub. Try again.'); });
     return () => abort.abort();
   }, [api, session.login, key, revision]);

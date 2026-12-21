@@ -33,6 +33,10 @@ describe('pairing codes', () => {
     expect(normalizeAddress(' http://100.101.1.2:4479 ')).toBe('http://100.101.1.2:4479');
     expect(normalizeAddress('ramon-pc.tail5c2e.ts.net:5000')).toBe('http://ramon-pc.tail5c2e.ts.net:5000');
     expect(normalizeAddress('http://host/path')).toBeNull();
+    expect(normalizeAddress('http://example.org')).toBeNull();
+    expect(normalizeAddress('100.128.1.2')).toBeNull();
+    expect(normalizeAddress('100.63.1.2')).toBeNull();
+    expect(normalizeAddress('pc.example.ts.net.fake.org')).toBeNull();
     expect(normalizeAddress('')).toBeNull();
     expect(normalizeCode('abcd ef23')).toBe('ABCD-EF23');
     expect(normalizeCode('abcd-ef2')).toBeNull();
@@ -42,6 +46,12 @@ describe('pairing codes', () => {
 
 describe('desktop client', () => {
   const respond = (status: number, body: unknown) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
+
+  it('identifies a pre-name endpoint desktop by the address shown in its pairing code', async () => {
+    const client = createDesktopClient(respond(401, { error: 'Phone is not paired.' }));
+    expect(await client.desktopName(pairing.address)).toBe('100.101.1.2');
+    await expect(client.models(pairing)).rejects.toBeInstanceOf(DesktopRevoked);
+  });
 
   it('pairs with the code and keeps the token and phone id', async () => {
     const fetcher = respond(200, { phone: { id: 'phone-1' }, token: 'tok' });
@@ -123,6 +133,33 @@ describe('waiting starts', () => {
     expect(parseState('not json', 'phone-1')).toEqual(emptyState('phone-1'));
   });
 
+  it('stops sending if the paired account changes in the middle of a batch', async () => {
+    const state = enqueue(enqueue(emptyState('phone-1'), pending(1, 1)), pending(2, 2));
+    let paired = true;
+    const start = vi.fn(async (): Promise<StartReply> => {
+      paired = false;
+      return { kind: 'revoked' };
+    });
+    const result = await sendPending({ start }, pairing, state, {
+      now: Date.now, sentLater: true, current: () => paired ? state : null,
+    });
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(result.revoked).toBe(false);
+  });
+
+  it('preserves new requests and skips cancelled ones while awaiting an earlier start', async () => {
+    let state = enqueue(enqueue(emptyState('phone-1'), pending(1, 1)), pending(2, 2));
+    const start = vi.fn(async (): Promise<StartReply> => {
+      state = enqueue(cancel(state, pending(2, 2)), pending(3, 3));
+      return { kind: 'started', threadId: 'started-1', handOffId: 'h' };
+    });
+    const result = await sendPending({ start }, pairing, state, {
+      now: Date.now, sentLater: true, current: () => state, onProgress: next => { state = next; },
+    });
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(result.state.pending.map(entry => entry.ticket)).toEqual([3]);
+  });
+
   it('sends oldest first, records started and turned-down tickets, and stops when the desktop goes away', async () => {
     const replies: Record<string, StartReply> = {
       'r-233': { kind: 'rejected', why: 'It was already started on the desktop.' },
@@ -152,7 +189,20 @@ describe('waiting starts', () => {
     const p = pending(226, 1);
     const state = settle(enqueue(emptyState('phone-1'), p), p, { kind: 'unknown', why: 'unsure' }, { at: 5, desktop: 'RAMON-PC', sentLater: false });
     expect(state.started).toEqual([]);
-    expect(state.turnedDown).toEqual([expect.objectContaining({ ticket: 226, why: 'unsure' })]);
+    expect(parseState(JSON.stringify(state), 'phone-1').turnedDown).toEqual([expect.objectContaining({ ticket: 226, why: 'unsure', unknown: true })]);
+  });
+
+  it('marks a waiting start in flight before dispatch and reports uncertainty separately', async () => {
+    const request = pending(226, 1);
+    const onDispatch = vi.fn();
+    const start = vi.fn(async (): Promise<StartReply> => {
+      expect(onDispatch).toHaveBeenCalledWith(request);
+      return { kind: 'unknown', why: 'No confirmation' };
+    });
+    const result = await sendPending({ start }, pairing, enqueue(emptyState('phone-1'), request),
+      { now: Date.now, sentLater: true, onDispatch });
+    expect(result.turnedDown).toEqual([]);
+    expect(roundSummary(result, 'PC')).toContain('Start unconfirmed');
   });
 
   it('discards everything on a confirmed 401', async () => {

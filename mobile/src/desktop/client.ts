@@ -1,4 +1,6 @@
 // The phone's side of #230's paired-desktop contract (docs/design/phone-desktop-api.md).
+import { parseWatch } from './Watch';
+import type { TicketRef } from './state';
 import type { ModelCatalog, ModelChoice, Tier } from '../shared';
 
 export type Pairing = {
@@ -116,6 +118,7 @@ export function createDesktopClient(fetcher: Fetch, timeoutMs = 10_000) {
         ...init,
         signal: controller.signal,
         headers: {
+          ...init.headers,
           Accept: 'application/json',
           ...(init.body ? { 'Content-Type': 'application/json' } : {}),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -139,6 +142,10 @@ export function createDesktopClient(fetcher: Fetch, timeoutMs = 10_000) {
     /** The desktop's name, for "Pair with …?" before a code is spent. */
     async desktopName(address: string): Promise<string> {
       const reply = await call(address, '/v1/desktop');
+      // The original pairing endpoint predates the desktop-name route. Show
+      // its address for confirmation and still require the one-time code.
+      if (reply.status === 401 && reply.body.error === 'Phone is not paired.')
+        return new URL(address).hostname;
       const name = text(reply.body.name);
       if (reply.status !== 200 || !name) throw new DesktopUnreachable();
       return name;
@@ -164,6 +171,15 @@ export function createDesktopClient(fetcher: Fetch, timeoutMs = 10_000) {
       const reply = await call(pairing.address, '/v1/pair', { method: 'DELETE' }, pairing.token);
       // Already revoked is as good as unpaired.
       if (reply.status !== 200 && reply.status !== 401) throw new DesktopUnreachable();
+    },
+
+    async watch(pairing: Pairing, ref: TicketRef) {
+      const query = `repo=${encodeURIComponent(ref.repo)}&map=${ref.map}&ticket=${ref.ticket}`;
+      const reply = await call(pairing.address, `/v1/watch?${query}`, { method: 'GET', cache: 'no-store', headers: { 'Cache-Control': 'no-store' } }, pairing.token);
+      if (reply.status === 401) throw new DesktopRevoked();
+      const result = reply.status === 200 ? parseWatch(reply.body, ref) : null;
+      if (!result) throw new DesktopUnreachable();
+      return result;
     },
 
     async models(pairing: Pairing): Promise<PhoneCatalog> {

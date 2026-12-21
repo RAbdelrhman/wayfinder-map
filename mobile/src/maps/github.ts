@@ -13,6 +13,7 @@ import type { MapSections, Ticket } from '../shared';
 import type { UnavailableFollow } from './unreadableFollows';
 import { OBJECT_NODE_QUERY, resolveObjectDestination } from '../../../src/objectLookup';
 import type { ObjectLink } from '../../../src/objectLinks';
+import { isCanvasNotesComment } from '../../../src/canvasNotes';
 
 export type MapRef = { repo: string; number: number };
 export type MapViewer = { login: string; follows: readonly MapRef[] };
@@ -220,14 +221,80 @@ export class MobileGithub {
   constructor(
     private readonly token: string,
     private readonly fetcher: typeof fetch = fetch,
+    private readonly onRejected?: () => void,
   ) {}
 
+  private checking: Promise<boolean | undefined> | undefined;
+
+  // Only the authenticated-user endpoint can confirm that the entire session
+  // is invalid. Concurrent map and canvas requests share one confirmation.
+  private checkSession() {
+    if (this.checking) return this.checking;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    this.checking = this.fetcher('https://api.github.com/user', {
+      headers: { Authorization: `Bearer ${this.token}`, 'Cache-Control': 'no-cache' },
+      signal: controller.signal,
+    }).then(async reply => {
+      if (reply.status === 401) {
+        this.onRejected?.();
+        return false;
+      }
+      if (reply.ok && typeof object(await reply.json()).login === 'string') return true;
+      return undefined;
+    }).catch(() => undefined).finally(() => {
+      clearTimeout(timer);
+      this.checking = undefined;
+    });
+    return this.checking;
+  }
+
+  async prototypeHead(repo: string, branch: string | undefined, signal?: AbortSignal) {
+    if (!validRef({ repo, number: 1 })) throw new Error('Invalid repository.');
+    const name = branch ?? object(await this.get(`/repos/${repo}`, signal)).default_branch;
+    if (typeof name !== 'string' || !/^[\w./-]+$/.test(name) || name.includes('..') ||
+      name.split('/').some(part => !part || part === '.')) throw new Error('Invalid branch.');
+    const ref = object(await this.get(`/repos/${repo}/git/ref/heads/${name}`, signal));
+    const sha = object(ref.object).sha;
+    if (ref.ref !== `refs/heads/${name}` || typeof sha !== 'string' || !/^[a-f0-9]{40}$/i.test(sha))
+      throw new Error('GitHub returned an invalid prototype revision.');
+    return { branch: name, sha };
+  }
+
+  githubRead(path: string, signal?: AbortSignal) {
+    return this.get(path, signal);
+  }
+
+  githubList(path: string, signal?: AbortSignal) {
+    return this.list(path, signal);
+  }
+
+  async postCanvasFeedback(repo: string, ticket: number, message: string) {
+    if (!validRef({ repo, number: ticket }) || !isCanvasNotesComment(message)) throw new Error('Invalid feedback.');
+    const result = object(await this.get(`/repos/${repo}/issues/${ticket}/comments`, undefined, { body: message }));
+    if (typeof result.id !== 'number') throw new Error('GitHub did not confirm the comment.');
+  }
+
+  async objectNode(id: string, signal?: AbortSignal): Promise<unknown> {
+    const result = object(await this.get('/graphql', signal, { query: OBJECT_NODE_QUERY, variables: { id } }));
+    if (Array.isArray(result.errors) && result.errors.length) throw new Error('GitHub could not resolve this destination.');
+    return object(result.data).node;
+  }
+
+  async unparentedIssue(repo: string, number: number, signal?: AbortSignal): Promise<string | null> {
+    if (!validRef({ repo, number })) return null;
+    const [owner, name] = repo.split('/');
+    const result = object(await this.get('/graphql', signal, {
+      query: 'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){title parent{number}}}}',
+      variables: { owner, name, number },
+    }));
+    if (Array.isArray(result.errors) && result.errors.length) throw new Error('GitHub could not confirm ticket ownership.');
+    const issue = object(object(object(result.data).repository).issue);
+    return issue.parent === null && typeof issue.title === 'string' ? issue.title : null;
+  }
+
   async destination(link: ObjectLink, viewer: MapViewer, signal?: AbortSignal) {
-    return resolveObjectDestination(link, async (id) => {
-      const result = object(await this.get('/graphql', signal, { query: OBJECT_NODE_QUERY, variables: { id } }));
-      if (Array.isArray(result.errors) && result.errors.length) throw new Error('GitHub could not resolve this destination.');
-      return object(result.data).node;
-    }, async (map) => mayViewMap(map, viewer));
+    return resolveObjectDestination(link, id => this.objectNode(id, signal), async (map) => mayViewMap(map, viewer));
   }
 
   async prototypeRefs(repo: string, ticket: number, signal?: AbortSignal): Promise<{ branch: string; sha: string }[]> {
@@ -264,13 +331,14 @@ export class MobileGithub {
   }
 
   private async get(path: string, signal?: AbortSignal, body?: unknown): Promise<unknown> {
+    if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) throw new Error('Invalid GitHub path.');
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) controller.abort();
     const timer = setTimeout(abort, 20_000);
     try {
-      const response = await this.fetcher(`https://api.github.com${path}`, {
+      const request = () => this.fetcher(`https://api.github.com${path}`, {
         ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
         headers: {
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -280,6 +348,15 @@ export class MobileGithub {
         },
         signal: controller.signal,
       });
+      let response = await request();
+      if (response.status === 401 && this.onRejected && !controller.signal.aborted) {
+        const valid = await this.checkSession();
+        if (valid === true && !controller.signal.aborted && (body === undefined || path === '/graphql')) {
+          response = await request();
+        }
+        if (valid !== false && response.status === 401)
+          throw new GithubNetworkError('GitHub could not verify this request. Try again.');
+      }
       if (!response.ok) {
         const rateLimited =
           response.status === 429 ||
@@ -288,7 +365,7 @@ export class MobileGithub {
               response.headers.has('retry-after')));
         const message =
           response.status === 401
-            ? 'Your GitHub sign-in is no longer valid. Sign out in Settings and sign in again.'
+            ? 'Your GitHub sign-in is no longer valid. Sign in again to continue.'
             : response.status === 403 || response.status === 429
               ? rateLimited
                 ? 'GitHub’s rate limit was reached. Try again in a few minutes.'

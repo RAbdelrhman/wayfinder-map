@@ -43,7 +43,7 @@ function ModelRow({ t, value, sub, warn, onPress }: { t: Theme; value: string; s
 }
 
 /** A's action bar on the ticket (#224 chosen path), with M2's start alert. */
-export function StartDock({ ticket, state, blockers }: { ticket: Ref; state: TicketState; blockers: number[] }) {
+export function StartDock({ ticket, state, blockers, watch, openSession }: { watch: string | null; openSession: () => void; ticket: Ref; state: TicketState; blockers: number[] }) {
   const t = useTheme();
   const desktop = useDesktop();
   const { pairing, reach } = desktop;
@@ -74,7 +74,9 @@ export function StartDock({ ticket, state, blockers }: { ticket: Ref; state: Tic
     const row = r ? pickRowCopy(r, name) : { value: 'Choose a model', sub: `${name} hasn’t sent its models yet.` };
     const send = () => {
       desktop.setDraft(null);
-      void desktop.start(ticket, draft.choice);
+      void desktop.start(ticket, draft.choice).then(result => {
+        if (result === 'started') openSession();
+      });
     };
     return (
       <CenteredAlert
@@ -126,7 +128,7 @@ export function StartDock({ ticket, state, blockers }: { ticket: Ref; state: Tic
       <>
         <Banner t={t} accent={t.stateFailed} icon="ban">
           <Text style={{ fontWeight: '700' }}>
-            {name} didn’t start #{n}.
+            {turnedDown.unknown ? `Check #${n} on ${name} before trying again.` : `${name} didn’t start #${n}.`}
           </Text>{' '}
           {turnedDown.why}
         </Banner>
@@ -175,10 +177,10 @@ export function StartDock({ ticket, state, blockers }: { ticket: Ref; state: Tic
         <Button t={t} tone="quiet" icon="close" label="Cancel start" onPress={() => desktop.cancelStart(ticket)} />
       </>
     );
-  else if (started)
+  else if (started || watch)
     body = (
       <>
-        {started.sentLater ? (
+        {started?.sentLater ? (
           <View style={local.line}>
             <Icon name="send" color={t.handoffPrReady} size={16} />
             <Text style={{ flex: 1, color: t.textSecondary, fontSize: 13.5 }}>
@@ -187,7 +189,7 @@ export function StartDock({ ticket, state, blockers }: { ticket: Ref; state: Tic
           </View>
         ) : null}
         <View style={local.runline}>
-          <Pill t={t} kind="starting" />
+          <Text style={{ color: t.textPrimary, fontWeight: '600' }}>{watch || 'Starting'}</Text>
           <Text style={[local.meta, { color: t.textSecondary }]}>On {name}.</Text>
         </View>
       </>
@@ -205,6 +207,7 @@ export function StartDock({ ticket, state, blockers }: { ticket: Ref; state: Tic
   return (
     <View style={bar}>
       {body}
+      {watch || started ? <Button t={t} tone="quiet" label="Watch session" onPress={openSession} /> : null}
       {alert}
     </View>
   );
