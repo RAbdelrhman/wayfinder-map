@@ -22,6 +22,19 @@ deliverables. A closed prototype ticket does not mean its native screens shipped
 | 1.5.0 / 13 | Local source `430c7497` | Local archive only. No confirmed installation or publication. | Intermediate pairing and starts build. |
 | 1.6.0 / 14 | Clean source `b1359d6f6ac90898f1c5ea225c5f97be8fdeb792` | ARM64 assembly and signature verification passed. No physical phone installation recorded. | GitHub session recovery, Maps and Prototypes, touch feedback, paired starts and read-only sessions, Android updates. |
 
+### Android 1.6.1
+
+The latest [1.6.1 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.1-86a504f/Wayfinder-1.6.1-86a504fc-5de4380479784188bb4c23d1ca02fa45-arm64.apk)
+is version code 15 from clean source `86a504fc875e633ccf4d0b4644ffcec0ccb1771c`.
+Its SHA-256 is `cdd82233a719fbd6813d440db5f2403e770ef18401f7c48c64ed4c3549de3d29`.
+It retains the previous Android package and signer. Build and signature checks
+passed. Physical phone installation remains unverified.
+
+Use this version for paired starts. It prevents overlapping writes from
+recovering a failed enqueue, preserves confirmed starts on storage failure
+and retries missing session history. It also prioritizes newer links during
+reconnection and handles nested preview URLs and canvas download budgets.
+
 ### Android 1.6.0
 
 The personal [1.6.0 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.0-b1359d6/Wayfinder-1.6.0-b1359d6f-e2e4e175ef6f4bb09e3814f6064d4fad-arm64.apk)
@@ -42,8 +55,12 @@ versionCode. Keep the package, signing certificate and ARM64 architecture.
 The app checks the GitHub asset digest and Android package before opening the
 installer. It never sends the GitHub sign-in to the download service.
 
-The mobile viewer prepared all 58 options across five pages of a live GitHub
-board in a Chrome test. Standalone boards without a GitHub issue support copy
+The mobile viewer rendered 58 options across five pages of a live GitHub
+board in Chrome. An Android x86 emulator harness rendered the first option,
+selected an element and retained a note across a force-stop. The regular x86
+build installed over that harness recognized a rejected test sign-in after
+an offline restart and completed a public update check. These checks used a
+test identity. Standalone boards without a GitHub issue support copy
 and share. Posting feedback to GitHub requires an issue and confirmation.
 Desktop session history is read-only. Auto map and Start next remain on desktop.
 
