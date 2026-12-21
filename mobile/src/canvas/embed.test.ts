@@ -15,9 +15,10 @@ describe('self-contained sandbox documents', () => {
 
   it('packs numbered shot images and keeps computed iframe parameters live', () => {
     const code = 'const pic = n => `<img src="shots/b${n}.jpg">`; const frame = t => `frame.html?t=${t}`;';
-    const paths = ['p/shots/b14.jpg', 'p/shots/bad.jpg', 'q/shots/b15.jpg'];
+    const paths = ['p/shots/b14.jpg', 'p/shots/bad.jpg', 'q/shots/b15.jpg', 'p/frame.html'];
     const references = assetReferences('p/main.js', code, new Map(paths.map(path => [path, { path, sha: 'a', size: 1 }])));
     expect(references).toContain(paths[0]);
+    expect(references).toContain('p/frame.html');
     expect(references).not.toContain(paths[1]);
     expect(references).not.toContain(paths[2]);
     const source = embeddedCanvas({

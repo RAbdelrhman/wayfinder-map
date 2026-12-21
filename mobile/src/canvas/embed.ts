@@ -1,4 +1,4 @@
-import { isolatedCanvasHtml, numberedFiles, numberedImage, relativeAsset } from './package';
+import { computedFrame, isolatedCanvasHtml, numberedFiles, numberedImage, relativeAsset } from './package';
 
 export type CanvasAssets = Record<string, { text?: string; base64?: string; mime: string }>;
 export const assetMime = (path: string): string => ({ html: 'text/html', htm: 'text/html', css: 'text/css', js: 'text/javascript',
@@ -32,7 +32,7 @@ export function embeddedCanvas(assets: CanvasAssets, board: string, src: string,
       })
     // Keep computed query parameters in the authored template. Encoding the
     // expressions into the data URL would freeze every preview at its default.
-    .replace(/(`|\bsrc=["'])([\w./-]+\.html?)\?(?=[^`"'\s]*\$\{)/gi,
+    .replace(computedFrame,
       (original: string, start: string, file: string) => {
         const target = resolve(path, file, depth);
         return target ? start + target + '&' : original;

@@ -58,6 +58,7 @@ export function relativeAsset(from: string, value: string): string | null {
 // Storyboards often build filenames from a shot number in a template literal.
 // Only expand numeric siblings of the exact path, never evaluate a template.
 export const numberedImage = /(\bsrc\s*=\s*["'])([\w./-]*)\$\{(\w+)\}(\.(?:png|jpe?g|webp|gif))(?=["'])/gi;
+export const computedFrame = /(`|\bsrc=["'])([\w./-]+\.html?)\?(?=[^`"'\s]*\$\{)/gi;
 
 export function numberedFiles(from: string, prefix: string, suffix: string, paths: Iterable<string>) {
   const sample = relativeAsset(from, prefix + '0' + suffix);
@@ -76,6 +77,7 @@ export function numberedFiles(from: string, prefix: string, suffix: string, path
 /** Find referenced repo assets without executing downloaded code. */
 export function assetReferences(path: string, text: string, files?: ReadonlyMap<string, CanvasBlob>): string[] {
   const values = [
+    ...[...text.matchAll(computedFrame)].map(match => match[2]),
     ...[...text.matchAll(/(?:src|href)\s*[:=]\s*["']([^"']+)["']/gi)].map(match => match[1]),
     ...[...text.matchAll(/url\(\s*["']?([^)'"\s]+)["']?\s*\)/gi)].map(match => match[1]),
     ...[...text.matchAll(/["']((?:\.\.?\/)[^"'\s<>]+)["']/g)].map(match => match[1]),
