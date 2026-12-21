@@ -12,7 +12,8 @@ export async function sendPending(
   pairing: Pairing,
   initial: DesktopState,
   options: { now: () => number; only?: string; sentLater: boolean; onProgress?: (state: DesktopState) => void;
-    current?: () => DesktopState | null; onDispatch?: (start: PendingStart) => void },
+    current?: () => DesktopState | null; onDispatch?: (start: PendingStart) => void;
+    persisted?: (requestId: string) => boolean },
 ): Promise<SendOutcome> {
   let state = initial;
   let reached = false;
@@ -29,6 +30,7 @@ export async function sendPending(
     if (!before) break;
     state = before;
     if (!state.pending.some(item => item.requestId === start.requestId)) continue;
+    if (options.persisted && !options.persisted(start.requestId)) continue;
     options.onDispatch?.(start);
     const reply = await client.start(
       pairing,

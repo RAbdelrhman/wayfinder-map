@@ -209,7 +209,12 @@ export function startReply(reply: { status: number; body: Record<string, unknown
   const code = text(body.code);
   const error = text(body.error);
   if (status === 401) return { kind: 'revoked' };
-  if (status === 200) return { kind: 'started', threadId: text(body.threadId), handOffId: text(body.handOffId) };
+  if (status === 200) {
+    const threadId = text(body.threadId)?.trim();
+    if (threadId && (body.rung === undefined || body.rung === 'thread'))
+      return { kind: 'started', threadId, handOffId: text(body.handOffId) };
+    return { kind: 'unknown', why: `No thread was confirmed. Check T3 Code on ${desktop} before trying again.` };
+  }
   if (code === 'start_not_dispatched') return { kind: 'retry' };
   if (code === 'start_unknown')
     return { kind: 'unknown', why: `${desktop} couldn’t confirm whether it started. Check T3 Code on ${desktop} before starting it again.` };

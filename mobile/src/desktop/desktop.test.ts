@@ -78,6 +78,9 @@ describe('desktop client', () => {
   it('reads each start answer the contract defines', () => {
     const read = (status: number, body: Record<string, unknown>): StartReply => startReply({ status, body }, 'RAMON-PC');
     expect(read(200, { threadId: 'th', handOffId: 'h' })).toEqual({ kind: 'started', threadId: 'th', handOffId: 'h' });
+    expect(read(200, {})).toMatchObject({ kind: 'unknown' });
+    expect(read(200, { threadId: '  ' })).toMatchObject({ kind: 'unknown' });
+    expect(read(200, { threadId: 'th', rung: 'clipboard' })).toMatchObject({ kind: 'unknown' });
     expect(read(409, { code: 'model_unavailable' })).toMatchObject({ kind: 'rejected', model: true });
     expect(read(503, { code: 'start_not_dispatched' })).toEqual({ kind: 'retry' });
     expect(read(503, { code: 'start_unknown' })).toMatchObject({ kind: 'unknown' });
@@ -145,6 +148,23 @@ describe('waiting starts', () => {
     });
     expect(start).toHaveBeenCalledTimes(1);
     expect(result.revoked).toBe(false);
+  });
+
+  it('does not send an optimistic enqueue when a catalog write completes before a failing queue write', async () => {
+    const saved = emptyState('phone-1');
+    const optimistic = enqueue(saved, pending(1, 1));
+    const durable = new Set(saved.pending.map(p => p.requestId));
+    const start = vi.fn(async (): Promise<StartReply> => ({ kind: 'retry' }));
+    const send = () => sendPending({ start }, pairing, optimistic, {
+      now: Date.now, sentLater: true, persisted: id => durable.has(id),
+    });
+    await send();
+    expect(start).not.toHaveBeenCalled();
+    await send();
+    expect(start).not.toHaveBeenCalled();
+    durable.add('r-1');
+    await send();
+    expect(start).toHaveBeenCalledTimes(1);
   });
 
   it('preserves new requests and skips cancelled ones while awaiting an earlier start', async () => {

@@ -88,6 +88,10 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
   // The latest values for async work; React state is the rendered copy.
   const live = useRef({ pairing, state });
   const writes = useRef(Promise.resolve(true));
+  // Only IDs read back on launch or included in a completed disk write may
+  // leave this device. An overlapping refresh can see a provisional enqueue.
+  const durable = useRef(new Set<string>());
+  const persisted = useCallback((id: string) => durable.current.has(id), []);
   const inFlight = useRef<TicketRef | null>(null);
   const markSending = useCallback((ref: TicketRef | null) => {
     inFlight.current = ref;
@@ -103,6 +107,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
     writes.current = writes.current.then(async () => {
       try {
         await AsyncStorage.setItem(STATE_KEY, raw);
+        durable.current = new Set(next.pending.map(p => p.requestId));
         return true;
       } catch {
         if (live.current.state === next && previous.phoneId === next.phoneId) {
@@ -131,6 +136,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         raw = null;
       }
       const restored = parseState(raw, saved?.phoneId ?? null);
+      durable.current = new Set(restored.pending.map(p => p.requestId));
       live.current = { pairing: saved, state: restored };
       setPairing(saved);
       setState(restored);
@@ -180,20 +186,23 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       const out = await sendPending(client, current, live.current.state, {
         now: Date.now,
         sentLater: true,
+        persisted,
         onDispatch: markSending,
         current: () => live.current.pairing === current ? live.current.state : null,
         onProgress: (next) => commit(next),
       });
       if (live.current.pairing !== current) return;
       if (out.revoked) return void (await revoked());
-      if (!await commit(out.state)) return;
+      // Each completed start was persisted by onProgress. Rewriting the
+      // original batch could restore a cancelled or failed concurrent enqueue.
+      if (!await writes.current) return;
       const summary = roundSummary(out, current.name);
       if (summary) setToast(summary);
     } finally {
       markSending(null);
       busy.current = false;
     }
-  }, [client, commit, revoked, markSending]);
+  }, [client, commit, revoked, markSending, persisted]);
 
   // Reach it when the app opens or comes back, and every 30 s while it is open.
   useEffect(() => {
@@ -237,6 +246,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       try {
         const out = await sendPending(client, current, live.current.state, {
           now: Date.now, only: pendingStart.requestId, sentLater: false,
+          persisted,
           current: () => live.current.pairing === current ? live.current.state : null,
         });
         if (live.current.pairing !== current) return 'turned-down';
@@ -257,7 +267,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         markSending(null);
       }
     },
-    [client, commit, reach, revoked, markSending],
+    [client, commit, reach, revoked, markSending, persisted],
   );
 
   const savePairing = useCallback(

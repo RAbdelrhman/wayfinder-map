@@ -122,7 +122,7 @@ export function DesktopScreen() {
 
         {state.turnedDown.length ? (
           <>
-              <SectionTitle t={t}>Needs attention</SectionTitle>
+            <SectionTitle t={t}>Needs attention</SectionTitle>
             <Group t={t}>
               {state.turnedDown.map((d) => (
                 <Row

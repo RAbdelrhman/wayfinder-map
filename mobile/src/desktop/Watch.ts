@@ -33,7 +33,7 @@ export function parseWatch(body: Data, ref: TicketRef) {
     const at = entry.createdAt ?? item.createdAt ?? item.startedAt ?? entry.timestamp;
     rows.push({
       label: string(item.role) || (activity ? 'Activity' : 'Message'),
-      text: activity && string(item.status) ? `${text} ? ${string(item.status)}` : text,
+      text: activity && string(item.status) ? `${text} · ${string(item.status)}` : text,
       time: typeof at === 'number' ? at : Date.parse(string(at)) || 0,
     });
   }
