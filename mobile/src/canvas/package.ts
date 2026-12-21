@@ -77,13 +77,15 @@ export function numberedFiles(from: string, prefix: string, suffix: string, path
 // Scripts often build an image path from a folder and a runtime value:
 // '../assets/photos/' + p.img or `photos/${n}.jpg`. The folder is the only
 // static part, so every image directly inside it belongs to the package.
-const directoryReference = /["'`(=]((?:\.{1,2}\/|[\w-][\w.-]*\/)(?:[\w.-]+\/)*)(?=["'`]|\$\{)/g;
+// It needs a named folder, and a link such as href="./" or href="docs/" is not one.
+const directoryReference = /(\bhref\s*=\s*)?["'`(=]((?:\.{1,2}\/)*[\w-][\w.-]*\/(?:[\w.-]+\/)*)(?=["'`]|\$\{)/g;
 const runtimeImage = /\.(?:svg|png|jpe?g|webp|gif)$/i;
 
 export function directoryAssets(from: string, text: string, paths: Iterable<string>): string[] {
   const folders = new Set<string>();
   for (const match of text.matchAll(directoryReference)) {
-    const sample = relativeAsset(from, (match[1] ?? '') + 'x.png');
+    if (match[1]) continue;
+    const sample = relativeAsset(from, (match[2] ?? '') + 'x.png');
     if (sample) folders.add(sample.slice(0, -'x.png'.length));
   }
   if (!folders.size) return [];
@@ -105,7 +107,8 @@ export function assetReferences(path: string, text: string, files?: ReadonlyMap<
     for (const match of text.matchAll(numberedImage)) {
       for (const file of numberedFiles(path, match[2] ?? '', match[4] ?? '', files.keys()).values()) found.add(file);
     }
-    for (const file of directoryAssets(path, text, files.keys())) found.add(file);
+    // A script file's folders resolve against its page: the download step handles those.
+    if (/\.html?$/i.test(path)) for (const file of directoryAssets(path, text, files.keys())) found.add(file);
   }
   return [...found];
 }

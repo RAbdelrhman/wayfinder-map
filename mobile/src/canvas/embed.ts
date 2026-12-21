@@ -66,14 +66,16 @@ export function embeddedCanvas(assets: CanvasAssets, board: string, src: string,
     }).replace(/@import\s+(["'])([^"']+)\1/g, (original: string, _quote: string, value: string) => {
       const target = resolve(path, value); return target ? `@import url("${target}")` : original;
     });
-  const script = (path: string, text: string): string => {
-    folders(path, text);
+  // The browser resolves a path a script builds against the page that runs it, not the script file.
+  const script = (path: string, text: string, page: string): string => {
+    folders(page, text);
     return text
       .replace(/(["'])([^"'\r\n]+\.(?:html?|css|svg|png|jpe?g|webp|gif)(?:[?#][^"'\r\n]*)?)\1/gi,
-        (original: string, _quote: string, value: string) => {
+        (original: string, quote: string, value: string) => {
           if (value.includes('${')) return original;
           const target = resolve(path, value);
-          return target ? JSON.stringify(target) : original;
+          // Keep the matched quote: it may sit inside a string that uses the other one.
+          return target ? quote + target + quote : original;
         })
       // Keep computed query parameters in the authored template. Encoding the
       // expressions into the frame URL would freeze every preview at its default.
@@ -108,10 +110,10 @@ export function embeddedCanvas(assets: CanvasAssets, board: string, src: string,
     html = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (original: string, attributes: string, code: string) => {
       const source = /\bsrc\s*=\s*(["'])([^"']+)\1/i.exec(attributes);
       if (!source) return /\btype\s*=\s*["']?(?!(?:text|application)\/(?:java|ecma)script|module)\w/i.test(attributes)
-        ? original : `<script${attributes}>${script(path, code)}</script>`;
+        ? original : `<script${attributes}>${script(path, code, path)}</script>`;
       const target = relativeAsset(path, source[2] ?? ''), external = target ? assets[target]?.text : undefined;
       if (!target || external === undefined) return '';
-      return `<script${attributes.replace(source[0], '')}>${script(target, external).replace(/<\/script/gi, '<\\/script')}</script>`;
+      return `<script${attributes.replace(source[0], '')}>${script(target, external, path).replace(/<\/script/gi, '<\\/script')}</script>`;
     });
     html = html.replace(/<link\b[^>]*\bhref\s*=\s*(["'])([^"']+)\1[^>]*>/gi,
       (original: string, _quote: string, value: string) => {
@@ -168,7 +170,8 @@ const frameRuntime = String.raw`
     if (!f || busy.has(i)) return '';
     busy.add(i);
     let blob;
-    if (typeof f.base64 === 'string') {
+    if (f.blob instanceof Blob) blob = f.blob;
+    else if (typeof f.base64 === 'string') {
       const s = atob(f.base64), bytes = new Uint8Array(s.length);
       for (let j = 0; j < s.length; j++) bytes[j] = s.charCodeAt(j);
       blob = new Blob([bytes], { type: f.mime });

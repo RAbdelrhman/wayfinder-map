@@ -111,8 +111,28 @@ describe('self-contained sandbox documents', () => {
     expect(Object.keys(frame.bundle.index).sort()).toEqual([
       'p/assets/photos/attar.jpg', 'p/assets/photos/balls.jpg', 'p/assets/photos/hero.jpg', 'p/assets/shots/1.png']);
     // Literal paths inside inline scripts are rewritten like those in external scripts.
-    expect(page(frame)).toContain('const hero = "asset:p/assets/photos/hero.jpg";');
+    expect(page(frame)).toContain("const hero = 'asset:p/assets/photos/hero.jpg';");
     expect(frame.bundle.paths).toEqual(['p/variants/r2.html']);
+  });
+
+  it('keeps inline scripts valid when a rewritten path sits inside a string with the other quote', () => {
+    const frame = embeddedCanvas({
+      'p/a.html': { mime: 'text/html', text: `<div id="g"></div><script>g.innerHTML = "<img src='hero.jpg'>"; const b = '<img src="hero.jpg">';</script>` },
+      'p/hero.jpg': { mime: 'image/jpeg', base64: 'YQ==' },
+    }, 'p/index.html', 'a.html', 'light');
+    const code = /<script>([\s\S]*?)<\/script>/.exec(frame.bundle.docs[0] ?? '')?.[1] ?? '';
+    expect(() => new Function(code)).not.toThrow();
+    expect(page(frame)).toContain(`g.innerHTML = "<img src='asset:p/hero.jpg'>"; const b = '<img src="asset:p/hero.jpg">';`);
+  });
+
+  it('resolves a shared script’s runtime folder against the page that runs it', () => {
+    const frame = embeddedCanvas({
+      'p/variants/r2.html': { mime: 'text/html', text: '<script src="../app.js"></script>' },
+      'p/app.js': { mime: 'text/javascript', text: "const PH = 'assets/photos/';" },
+      'p/variants/assets/photos/a.jpg': { mime: 'image/jpeg', base64: 'YQ==' },
+      'p/assets/photos/b.jpg': { mime: 'image/jpeg', base64: 'Yg==' },
+    }, 'p/index.html', 'variants/r2.html', 'light');
+    expect(Object.keys(frame.bundle.index)).toEqual(['p/variants/assets/photos/a.jpg']);
   });
 
   it('names a missing option file instead of opening a blank frame', () => {

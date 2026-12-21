@@ -153,10 +153,13 @@ describe('native canvas downloads', () => {
     const f = fixture({
       'prototypes/366-replies/variants/phone.js': `document.body.innerHTML = ['a','b'].map(n => '<img src="../photos/' + n + '.jpg">').join('');`,
       'prototypes/366-replies/photos/a.jpg': 'A', 'prototypes/366-replies/photos/b.jpg': 'B', 'prototypes/366-replies/photos/notes.md': 'skip',
+      // The script sits beside the page here; a folder next to the script file alone must not be saved.
+      'prototypes/366-replies/variants/photos/x.jpg': 'X',
     });
     const canvas = await downloadCanvas(f.source, f.storage, ref, new AbortController().signal);
     expect(f.stored.has('prototypes/366-replies/photos/a.jpg')).toBe(true);
     expect(f.stored.has('prototypes/366-replies/photos/b.jpg')).toBe(true);
+    expect(f.stored.has('prototypes/366-replies/variants/photos/x.jpg')).toBe(false);
     const frame = embeddedCanvas(JSON.parse(await f.storage.text('assets.json')), canvas.board, canvas.pages[0]?.items[0]?.src ?? '', 'light');
     expect(Object.keys(frame.bundle.index)).toEqual(expect.arrayContaining(['prototypes/366-replies/photos/a.jpg', 'prototypes/366-replies/photos/b.jpg']));
   });

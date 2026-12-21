@@ -39,8 +39,11 @@ describe('immutable canvas package boundaries', () => {
     const paths = ['p/assets/photos/a.jpg', 'p/assets/photos/b.webp', 'p/assets/photos/credits.json', 'p/assets/photos/deep/c.jpg', 'p/assets/d.jpg'];
     const code = `'<img src="../assets/photos/' + p.img + '">'`;
     expect(directoryAssets('p/variants/r2.html', code, paths)).toEqual(['p/assets/photos/a.jpg', 'p/assets/photos/b.webp']);
-    expect(directoryAssets('p/variants/r2.js', 'const f = n => `../assets/photos/${n}.jpg`;', paths)).toHaveLength(2);
+    expect(directoryAssets('p/variants/r2.html', 'const f = n => `../assets/photos/${n}.jpg`;', paths)).toHaveLength(2);
     expect(directoryAssets('p/variants/r2.js', 'const type = "text/html", url = "https://cdn.test/photos/";', paths)).toEqual([]);
+    // Links to a folder are navigation, not image paths.
+    expect(directoryAssets('p/variants/r2.html', '<a href="../">Up</a><a href="./">Home</a><a href="../assets/photos/">All</a>', paths)).toEqual([]);
+    expect(directoryAssets('p/variants/r2.html', "var PH = '../assets/photos/';", paths)).toHaveLength(2);
     const files = new Map(paths.map(path => [path, { path, sha: 'a', size: 1 }]));
     expect(assetReferences('p/variants/r2.html', code, files)).toEqual(['p/assets/photos/a.jpg', 'p/assets/photos/b.webp']);
   });
