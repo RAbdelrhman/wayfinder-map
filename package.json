@@ -31,6 +31,7 @@
     "test:canvas": "node --test prototypes/canvas/tools/check.test.mjs",
     "test:device-presentation": "node scripts/check-device-presentation.mjs",
     "test:canvas-picking": "node scripts/check-canvas-picking.mjs",
+    "test:mobile-canvas-frames": "node scripts/check-mobile-canvas-frames.mjs",
     "test:tour-layout": "node --test scripts/check-tour-layout.mjs",
     "canvas:create": "node scripts/create-canvas.mjs",
     "canvas:poster": "node scripts/capture-canvas-poster.mjs",

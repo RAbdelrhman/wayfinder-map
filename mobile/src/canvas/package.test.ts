@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assetReferences, branchForTicket, isolatedCanvasHtml, prototypeBoards, relativeAsset, safeAssetPath } from './package';
+import { assetReferences, branchForTicket, directoryAssets, isolatedCanvasHtml, prototypeBoards, relativeAsset, safeAssetPath } from './package';
 
 describe('immutable canvas package boundaries', () => {
   it('finds independent boards for the exact ticket', () => {
@@ -27,5 +27,24 @@ describe('immutable canvas package boundaries', () => {
     expect(isolatedCanvasHtml(html)).toBe(html);
     const legacy = html.replace(source, '</head><body>' + source + '</body></html>');
     expect(isolatedCanvasHtml(legacy)).toBe(html);
+  });
+  it('upgrades documents saved under the earlier policy so in-frame blob images load', () => {
+    const earlier = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; connect-src 'none'"><style>html{-webkit-text-size-adjust:100%;text-size-adjust:100%}</style><p>Saved</p>`;
+    const html = isolatedCanvasHtml(earlier);
+    expect(html.match(/Content-Security-Policy/g)).toHaveLength(1);
+    expect(html).toContain('img-src data: blob:');
+    expect(html.endsWith('<p>Saved</p>')).toBe(true);
+  });
+  it('treats a folder that a script builds image paths from as part of the package', () => {
+    const paths = ['p/assets/photos/a.jpg', 'p/assets/photos/b.webp', 'p/assets/photos/credits.json', 'p/assets/photos/deep/c.jpg', 'p/assets/d.jpg'];
+    const code = `'<img src="../assets/photos/' + p.img + '">'`;
+    expect(directoryAssets('p/variants/r2.html', code, paths)).toEqual(['p/assets/photos/a.jpg', 'p/assets/photos/b.webp']);
+    expect(directoryAssets('p/variants/r2.html', 'const f = n => `../assets/photos/${n}.jpg`;', paths)).toHaveLength(2);
+    expect(directoryAssets('p/variants/r2.js', 'const type = "text/html", url = "https://cdn.test/photos/";', paths)).toEqual([]);
+    // Links to a folder are navigation, not image paths.
+    expect(directoryAssets('p/variants/r2.html', '<a href="../">Up</a><a href="./">Home</a><a href="../assets/photos/">All</a>', paths)).toEqual([]);
+    expect(directoryAssets('p/variants/r2.html', "var PH = '../assets/photos/';", paths)).toHaveLength(2);
+    const files = new Map(paths.map(path => [path, { path, sha: 'a', size: 1 }]));
+    expect(assetReferences('p/variants/r2.html', code, files)).toEqual(['p/assets/photos/a.jpg', 'p/assets/photos/b.webp']);
   });
 });

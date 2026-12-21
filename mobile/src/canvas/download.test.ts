@@ -149,6 +149,34 @@ describe('native canvas downloads', () => {
     expect(host).toContain('sandbox="allow-scripts"');
     expect(host).not.toContain('allow-same-origin');
   });
+  it('saves the photos a script names only by folder, so runtime-built paths resolve offline', async () => {
+    const f = fixture({
+      'prototypes/366-replies/variants/phone.js': `document.body.innerHTML = ['a','b'].map(n => '<img src="../photos/' + n + '.jpg">').join('');`,
+      'prototypes/366-replies/photos/a.jpg': 'A', 'prototypes/366-replies/photos/b.jpg': 'B', 'prototypes/366-replies/photos/notes.md': 'skip',
+      // The script sits beside the page here; a folder next to the script file alone must not be saved.
+      'prototypes/366-replies/variants/photos/x.jpg': 'X',
+    });
+    const canvas = await downloadCanvas(f.source, f.storage, ref, new AbortController().signal);
+    expect(f.stored.has('prototypes/366-replies/photos/a.jpg')).toBe(true);
+    expect(f.stored.has('prototypes/366-replies/photos/b.jpg')).toBe(true);
+    expect(f.stored.has('prototypes/366-replies/variants/photos/x.jpg')).toBe(false);
+    const frame = embeddedCanvas(JSON.parse(await f.storage.text('assets.json')), canvas.board, canvas.pages[0]?.items[0]?.src ?? '', 'light');
+    expect(Object.keys(frame.bundle.index)).toEqual(expect.arrayContaining(['prototypes/366-replies/photos/a.jpg', 'prototypes/366-replies/photos/b.jpg']));
+  });
+  it('saves each page’s photo folder when pages in different folders share one script', async () => {
+    const f = fixture({
+      // b/deep/view.html is found only after shared.js has been saved for a/view.html.
+      'prototypes/366-replies/config.js': `window.CANVAS={ticket:366,pages:[{id:'r',items:[{id:'A',src:'a/view.html'}]}]};`,
+      'prototypes/366-replies/a/view.html': '<script src="../shared.js"></script><a href="../next.html">Next</a>',
+      'prototypes/366-replies/next.html': '<a href="b/deep/view.html">B</a>',
+      'prototypes/366-replies/b/deep/view.html': '<script src="../../shared.js"></script>',
+      'prototypes/366-replies/shared.js': "const PH = 'photos/';",
+      'prototypes/366-replies/a/photos/1.jpg': '1', 'prototypes/366-replies/b/deep/photos/2.jpg': '2',
+    });
+    await downloadCanvas(f.source, f.storage, ref, new AbortController().signal);
+    expect(f.stored.has('prototypes/366-replies/a/photos/1.jpg')).toBe(true);
+    expect(f.stored.has('prototypes/366-replies/b/deep/photos/2.jpg')).toBe(true);
+  });
   it('rejects an unrelated board and incomplete or oversized downloads', async () => {
     const f = fixture();
     await expect(downloadCanvas(f.source, f.storage, { ...ref, board: 'prototypes/999-foreign/index.html' }, new AbortController().signal)).rejects.toThrow('No canvas');

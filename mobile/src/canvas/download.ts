@@ -1,4 +1,4 @@
-import { assetReferences, canvasMetadata, isolatedCanvasHtml, packagePages, prototypeBoards, relativeAsset, safeAssetPath, validStandaloneCanvas } from './package';
+import { assetReferences, canvasMetadata, directoryAssets, isolatedCanvasHtml, packagePages, prototypeBoards, relativeAsset, safeAssetPath, validStandaloneCanvas } from './package';
 import { canvasData } from '../../../src/canvasData';
 import type { CanvasBlob, CanvasPackage, StandaloneCanvasRequest } from './package';
 import { assetMime } from './embed';
@@ -16,6 +16,7 @@ export interface CanvasStorage {
   write(path: string, contents: string | Uint8Array): void;
   uri(path: string): string;
 }
+// The viewer carries files to the frame by postMessage, not in a URL, so these are the only size limits.
 export const CANVAS_LIMITS = { files: 200, fileBytes: 5 * 1024 * 1024, bytes: 30 * 1024 * 1024 };
 
 export class CanvasNotFound extends Error {
@@ -80,6 +81,7 @@ export async function downloadCanvas(source: CanvasSource, storage: CanvasStorag
     pending.push(path);
   }
   const files = new Map<string, CanvasBlob>();
+  const includers = new Map<string, string[]>(), scripts = new Map<string, string>();
   let bytes = 0;
   while (pending.length) {
     if (signal.aborted) throw new Error('Canvas download cancelled.');
@@ -100,7 +102,18 @@ export async function downloadCanvas(source: CanvasSource, storage: CanvasStorag
       await fetchFile(file);
       if (/\.(?:html?|js|css|json)$/i.test(path)) {
         const text = await storage.text(path);
-        pending.push(...assetReferences(path, text, blobs));
+        const references = assetReferences(path, text, blobs);
+        pending.push(...references);
+        // A script builds paths relative to the page that runs it.
+        if (/\.html?$/i.test(path)) for (const script of references.filter(reference => /\.js$/i.test(reference))) {
+          includers.set(script, [...includers.get(script) ?? [], path]);
+          // A script saved for an earlier page is not read again.
+          const code = scripts.get(script);
+          if (code !== undefined) pending.push(...directoryAssets(path, code, blobs.keys()));
+        } else {
+          scripts.set(path, text);
+          for (const page of includers.get(path) ?? []) pending.push(...directoryAssets(page, text, blobs.keys()));
+        }
       }
       progress(files.size, bytes);
     }));

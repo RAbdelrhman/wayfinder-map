@@ -21,10 +21,24 @@ deliverables. A closed prototype ticket does not mean its native screens shipped
 | 1.4.0 / 12 | Clean source `8eef6caa8aaced2cc077597e8d431b0f6240ba34` | Native build passed in 9m 27s. Samsung USB upgrade succeeded on 2026-10-30; Android confirms 1.4.0/code 12 and GitHub sign-in is retained. Domain ownership is verified by Android, but its user preference lists this host as disabled. USB then disconnected; enabling that preference and stock-T3 click acceptance remain pending. | Exact-origin HTTPS destinations, Android verified App Link intent filters, iOS associated-domain configuration and stock-T3-compatible ready prompts. Public Android association file is live and matches the signing certificate. |
 | 1.5.0 / 13 | Local source `430c7497` | Local archive only. No confirmed installation or publication. | Intermediate pairing and starts build. |
 | 1.6.0 / 14 | Clean source `b1359d6f6ac90898f1c5ea225c5f97be8fdeb792` | ARM64 assembly and signature verification passed. No physical phone installation recorded. | GitHub session recovery, Maps and Prototypes, touch feedback, paired starts and read-only sessions, Android updates. |
+| 1.6.2 / 16 | Clean source `c69abf7f32161cd1676d807de58dbf4483ac928f`, PR #413 | ARM64 release build passed in 15m 10s; signer matches 1.6.1. The fix was exercised on an Android 15 emulator through a debug harness of the same canvas code. No physical phone installation recorded. | Canvas frames over the 2 MiB WebView URL limit, runtime-built photo paths, and visible missing-file notices. |
+
+### Android 1.6.2
+
+The latest [1.6.2 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.2-c69abf7/Wayfinder-1.6.2-c69abf7f-5e1683edf72f457e8b094f21382b19ff-arm64.apk)
+is version code 16 from clean source `c69abf7f32161cd1676d807de58dbf4483ac928f`.
+Its SHA-256 is `a1e205947575fe1a376bdee398182112e36ad2d7d14023658413dc7bc6d113e2`.
+It keeps the 1.6.1 package and signing certificate.
+
+It renders canvas frames whose photos used to exceed Android WebView's 2 MiB
+URL limit. A debug harness ran the real `CanvasStage` WebView on an Android 15
+emulator. It rendered the akhlas-kago#3 Round 2 frames from `626fea4` (5.35 MB
+each) with their photos. Physical phone installation is Not Verified.
+`npm run test:mobile-canvas-frames` repeats the check in desktop Chrome.
 
 ### Android 1.6.1
 
-The latest [1.6.1 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.1-86a504f/Wayfinder-1.6.1-86a504fc-5de4380479784188bb4c23d1ca02fa45-arm64.apk)
+The [1.6.1 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.1-86a504f/Wayfinder-1.6.1-86a504fc-5de4380479784188bb4c23d1ca02fa45-arm64.apk)
 is version code 15 from clean source `86a504fc875e633ccf4d0b4644ffcec0ccb1771c`.
 Its SHA-256 is `cdd82233a719fbd6813d440db5f2403e770ef18401f7c48c64ed4c3549de3d29`.
 It retains the previous Android package and signer. Build and signature checks
