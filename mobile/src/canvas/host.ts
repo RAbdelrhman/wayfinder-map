@@ -50,7 +50,7 @@ addEventListener('message',event=>{
   const m=event.data;
   if(event.source===frame.contentWindow && m?.kind==='wf-need'){frame.contentWindow.postMessage({kind:'wf-doc',key:m.key,bundle},'*');return}
   // The page was written after the frame's load event: repeat the current marks.
-  if(event.source===frame.contentWindow && m?.kind==='wf-ready'){ready=true;clearTimeout(late);frame.contentWindow.postMessage({kind:'wf-marks',items:marks},'*');return}
+  if(event.source===frame.contentWindow && m?.kind==='wf-ready'){ready=true;clearTimeout(late);document.querySelector('#failed').hidden=true;frame.style.visibility='';frame.contentWindow.postMessage({kind:'wf-marks',items:marks},'*');return}
   if(event.source!==frame.contentWindow || pending===null || m?.kind!=='wf-hit' || m.id!==pending || !Array.isArray(m.items))return;
   pending=null;
   send({kind:'hit',items:m.items.slice(0,13)});
