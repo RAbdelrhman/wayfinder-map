@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global document, getComputedStyle, location, window */
+/* global document, getComputedStyle, innerHeight, innerWidth, location, window */
 // Browser evidence, not a device test: installed Chrome loads the phone viewer's host page the way the
 // WebView does (HTML string on an about:blank origin) and checks that sandboxed option frames render
 // their photos when the inlined page would exceed Chromium's 2 MiB URL limit, including image paths
@@ -84,6 +84,7 @@ async function checkFixture() {
       ${['hero', 'bottle', 'henna'].map(name => `<img alt="${name}" src="../assets/photos/${name}.jpg">`.repeat(4)).join('\n')}
       <div class="hero" style="height:10px"></div><div id="grid"></div>
       <iframe src="inner.html?x=1" width="300" height="200"></iframe>
+      <button id="tap" onclick="this.textContent='tapped'" style="position:fixed;left:0;top:0;width:100%;height:100%;opacity:0">Tap</button>
       <script>
         addEventListener('DOMContentLoaded', () => { window.domReady = true; });
         const products = [{ img: 'balls.jpg' }, { img: 'gone.jpg' }];
@@ -112,11 +113,15 @@ async function checkFixture() {
   assert.ok(outer.images.some(image => image.alt === 'runtime balls.jpg' && image.src.startsWith('blob:')), 'runtime-built path resolves');
   assert.deepEqual(outer.notice, ['Not saved on this phone: ../assets/photos/gone.jpg']);
   assert.ok(await top.evaluate(() => getComputedStyle(document.querySelector('.hero')).backgroundImage.startsWith('url("blob:')));
+  // A real tap at the centre of the phone reaches the page: nothing in the host may cover the frame.
+  assert.equal(await host.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.localName), 'iframe');
+  await host.mouse.click(206, 450);
+  assert.equal(await top.evaluate(() => document.querySelector('#tap').textContent), 'tapped', 'a tap must reach the option');
   // Picking still reaches the written page through the host.
   await host.evaluate(() => { window.canvasFeedback(true, []); window.hit({ clientX: 20, clientY: 20 }); });
   await host.waitForFunction(() => window.posted.some(message => message.kind === 'hit'));
   assert.deepEqual(errors, []);
-  console.log('PASS synthetic fixture: photos, CSS background, runtime path, nested frame, missing-file notice, picking');
+  console.log('PASS synthetic fixture: photos, CSS background, runtime path, nested frame, missing-file notice, taps, picking');
 }
 
 async function checkBoard(checkout, board) {
