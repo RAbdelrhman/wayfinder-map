@@ -1,8 +1,10 @@
-﻿import { useEffect, useState } from 'react';
+﻿import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { useBrowse } from '../maps/BrowseProvider';
 import { Card, ResourceBody, Section, Tabs, styles, useTheme } from '../maps/components';
+import { isGithubAccessDenied } from '../maps/github';
+import { useRefreshOnReturn } from '../maps/useRefreshOnReturn';
 import { discoverGallery, galleryGroups } from './discovery';
 import { standaloneDestination } from '../links/standalone';
 
@@ -15,17 +17,30 @@ export function Gallery() {
   const [data, setData] = useState<Awaited<ReturnType<typeof discoverGallery>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
+  const loadedAt = useRef(0);
+  // Once a full list is on screen, a refresh replaces it only when the new list is complete.
+  const complete = useRef(false);
+  const refresh = useCallback(() => reload(n => n + 1), []);
+  useRefreshOnReturn(loadedAt, refresh);
   useEffect(() => {
     const controller = new AbortController();
+    loadedAt.current = Date.now();
     setBusy(true);
     setError(null);
     void discoverGallery(api, controller.signal, items => {
-      if (!controller.signal.aborted) setData({ items, failures: [] });
+      if (!controller.signal.aborted && !complete.current) setData({ items, failures: [] });
     }).then(result => {
-      if (!controller.signal.aborted) setData(result);
-    }).catch(() => {
+      if (controller.signal.aborted) return;
+      loadedAt.current = Date.now();
+      complete.current = true;
+      setData(result);
+    }).catch((failure: unknown) => {
       if (!controller.signal.aborted) {
-        setData(null);
+        loadedAt.current = 0;
+        if (!complete.current || isGithubAccessDenied(failure)) {
+          complete.current = false;
+          setData(null);
+        }
         setError('Couldn’t load prototypes from GitHub. Try again.');
       }
     }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
@@ -35,7 +50,7 @@ export function Gallery() {
   const total = groups.reduce((sum, [, items]) => sum + items.length, 0);
   const warnings = data?.failures.length ? [`Couldn’t check all prototypes in ${data.failures.length} repositories. Pull to retry.`] : [];
   return <ResourceBody resource={{ data, loading: busy && !data, refreshing: busy && !!data, error,
-    offline: false, savedAt: null, accessDenied: false, refresh: () => reload(n => n + 1) }} warnings={warnings}>
+    offline: false, savedAt: null, accessDenied: false, refresh }} warnings={warnings}>
     <TextInput accessibilityLabel="Search prototypes by title, repository or issue number"
       placeholder="Search by title, repository or issue number" autoCapitalize="none" autoCorrect={false}
       placeholderTextColor={t.textMuted} value={query} onChangeText={setQuery}

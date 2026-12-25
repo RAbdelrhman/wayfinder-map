@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
@@ -21,6 +22,7 @@ import {
 } from './cache';
 import type { MapRef } from './github';
 import { resourceFailure } from './resourceFailure';
+import { useRefreshOnReturn } from './useRefreshOnReturn';
 
 type Browse = {
   api: MobileGithub;
@@ -143,7 +145,10 @@ export function useResource<T>(
 ): Resource<T> {
   const { session, followRevision } = useBrowse();
   const [revision, setRevision] = useState(0);
-  const scope = `${session.login.toLowerCase()}:${key}`;
+  // Follows decide who may see permission-checked content, so changing them starts a new scope and drops the old data.
+  const scope = `${session.login.toLowerCase()}:${key}${canUseCached ? `:${followRevision}` : ''}`;
+  // When the latest load started or finished; 0 after a failure, so coming back tries again.
+  const loadedAt = useRef(0);
   const empty = {
     data: null,
     loading: true,
@@ -159,13 +164,13 @@ export function useResource<T>(
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
+    loadedAt.current = Date.now();
     setState((current) =>
       current.scope === scope
         ? {
             ...current,
-            data: canUseCached ? null : current.data,
-            loading: !!canUseCached || current.data === null,
-            refreshing: !canUseCached && current.data !== null,
+            loading: current.data === null,
+            refreshing: current.data !== null,
             error: null,
             accessDenied: false,
             offline: false,
@@ -203,6 +208,7 @@ export function useResource<T>(
       try {
         const data = await load(controller.signal);
         if (!active) return;
+        loadedAt.current = Date.now();
         const savedAt = await writeCache(
           AsyncStorage,
           session.login,
@@ -222,6 +228,7 @@ export function useResource<T>(
           });
       } catch (error) {
         if (!active) return;
+        loadedAt.current = 0;
         const failure = await resourceFailure(
           AsyncStorage,
           session.login,
@@ -250,5 +257,6 @@ export function useResource<T>(
     canUseCached,
   ]);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  useRefreshOnReturn(loadedAt, refresh);
   return { ...(state.scope === scope ? state : empty), refresh };
 }
