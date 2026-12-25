@@ -23,7 +23,7 @@ interface Harness {
 
 const runners: StartNextRunner[] = [];
 
-function harness(): Harness {
+function harness(startOrder?: (repo: string, mapNumber: number) => readonly number[]): Harness {
   const started: number[] = [];
   const live = { count: 0 };
   const errors = new Map<string, string>();
@@ -33,6 +33,7 @@ function harness(): Harness {
   let maxInFlight = 0;
   const runner = new StartNextRunner({
     intervalMs: 1_000_000,
+    ...(startOrder === undefined ? {} : { startOrder }),
     onUsageStop: (batch) => usageStops.push(batch),
     running: async () => live.count,
     lastErrors: async (ids) => new Map(ids.flatMap((id) => (errors.has(id) ? [[id, errors.get(id) ?? ''] as const] : []))),
@@ -60,6 +61,31 @@ afterEach(() => {
 const statuses = (h: Harness, index = 0): string[] => h.runner.snapshot()[index]?.items.map((entry) => `${String(entry.ticketNumber)}:${entry.status}`) ?? [];
 
 describe('StartNextRunner', () => {
+  it('gives a freed slot to the auto map batch whose ticket holds up the most work, not the oldest', async () => {
+    const h = harness(() => [3, 2, 1]);
+    h.live.count = 1;
+    for (const number of [1, 2, 3]) h.runner.submit({ repo: 'o/r', mapNumber: 5, cap: 1, auto: true, items: [item(number)] });
+    await h.runner.tick();
+    expect(h.started).toEqual([]);
+    for (let slot = 0; slot < 3; slot += 1) {
+      h.live.count = 0;
+      await h.runner.tick();
+    }
+    expect(h.started).toEqual([3, 2, 1]);
+  });
+
+  it('keeps the order of a batch the user confirmed, and its place before a later auto map batch', async () => {
+    const h = harness(() => [3, 2, 1]);
+    h.live.count = 1;
+    h.runner.submit({ repo: 'o/r', mapNumber: 5, cap: 1, items: [item(1), item(2)] });
+    h.runner.submit({ repo: 'o/r', mapNumber: 5, cap: 1, auto: true, items: [item(3)] });
+    for (let slot = 0; slot < 3; slot += 1) {
+      h.live.count = 0;
+      await h.runner.tick();
+    }
+    expect(h.started).toEqual([1, 2, 3]);
+  });
+
   it('observes drained Auto queues after history is trimmed, reports once, and releases terminal observations', async () => {
     vi.useFakeTimers();
     const active = new Set(['h1']);

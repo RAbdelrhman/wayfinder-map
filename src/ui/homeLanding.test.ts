@@ -117,6 +117,11 @@ describe('Home Continue card', () => {
     expect(markup).toContain('Open map');
     expect(markup).toContain('Continue · wayfinder · opened');
   });
+
+  it('names the ticket Start next would start first, not the lowest number', () => {
+    const map = { ...MAP, tickets: [ticket(2, 'frontier'), ticket(4, 'frontier'), ticket(5, 'blocked', [4])] };
+    expect(homeContinueCardMarkup({ ...DESTINATION, map }, true)).toContain('ticket=4">#4 Ticket 4');
+  });
 });
 
 describe('stateStackHtml', () => {

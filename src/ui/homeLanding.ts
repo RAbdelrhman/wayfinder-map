@@ -2,6 +2,7 @@ import { setTrustedHtml } from './trustedHtml.js';
 import type { HomeState } from '../home.js';
 import type { HandOffStatusDto } from '../handOffTracking.js';
 import { normalizeRepo, repoPath, scopedApiPath } from '../repoRoutes.js';
+import { nextToStart } from '../startNext.js';
 import type { MapSnapshot, TicketState } from '../types.js';
 import { PROGRESS_ORDER, STATE_STYLE, paintIcons, repoIconHtml } from './chrome.js';
 import { buildHomeWorkItems, chooseContinueDestination, inFlightStatusLabel, relativeTimeLabel, summarizeRepository } from './homeView.js';
@@ -109,7 +110,7 @@ export function homeContinueCardMarkup(destination: ContinueDestination | null, 
   }
   const handoff = destination.kind === 'handoff';
   const map = destination.map;
-  const next = map?.tickets.find((ticket) => ticket.state === 'frontier');
+  const next = map === null ? undefined : nextToStart(map.tickets);
   const eyebrow = handoff
     ? `Continue · your latest hand-off · ${relativeTimeLabel(destination.timestamp)}`
     : `Continue · ${shortRepo(destination.repo)} · opened ${relativeTimeLabel(destination.timestamp)}`;

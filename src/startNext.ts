@@ -1,3 +1,4 @@
+import { criticalFirst } from './criticalFirst.js';
 import type { TicketState, TicketType } from './types.js';
 
 /** Running hand-offs per machine before Start next queues the rest (#123). Settings can change it. */
@@ -12,6 +13,8 @@ export interface StartNextTicket {
   title: string;
   type: TicketType | null;
   state: TicketState;
+  /** Ticket numbers this one waits on. */
+  blockedBy: number[];
 }
 
 export interface StartNextInput {
@@ -67,18 +70,32 @@ function needsYouReason(type: TicketType): string {
   return `${type === 'grilling' ? 'Grilling' : 'Prototype'} tickets wait for you in the thread`;
 }
 
+function isNeedsYou(ticket: Pick<StartNextTicket, 'type'>): boolean {
+  return ticket.type !== null && NEEDS_YOU_TYPES.has(ticket.type);
+}
+
+/** A map's `next` tickets, the one holding up the most work first. */
+function nextTickets<T extends StartNextTicket>(tickets: readonly T[]): T[] {
+  return criticalFirst(tickets.filter((ticket) => ticket.state === 'frontier'), tickets);
+}
+
+/** The one ticket to name as next on a map: the first Start next would list, before looking at live hand-offs. */
+export function nextToStart<T extends StartNextTicket>(tickets: readonly T[]): T | undefined {
+  const next = nextTickets(tickets);
+  return next.find((ticket) => !isNeedsYou(ticket)) ?? next[0];
+}
+
 /**
  * What "Start next" would do on a map: every `next` ticket, grouped as ready, needs you
- * or skipped, with the first tickets starting and the rest queued once the cap is reached.
+ * or skipped, each group with the ticket holding up the most work first, with the first tickets starting and the rest queued once the cap is reached.
  */
 export function planStartNext(input: StartNextInput): StartNextPlan {
-  const next = input.tickets.filter((ticket) => ticket.state === 'frontier').sort((a, b) => a.number - b.number);
+  const next = nextTickets(input.tickets);
   const skipReason = (ticket: StartNextTicket): string | null => {
     const live = input.live.get(ticket.number);
     if (live !== undefined) return `Already in T3 Code · ${live}`;
     return input.inBatch.has(ticket.number) ? 'Already in a running batch' : null;
   };
-  const isNeedsYou = (ticket: StartNextTicket): boolean => ticket.type !== null && NEEDS_YOU_TYPES.has(ticket.type);
 
   const ready = next.filter((ticket) => skipReason(ticket) === null && !isNeedsYou(ticket));
   const needsYou = next.filter((ticket) => skipReason(ticket) === null && isNeedsYou(ticket));
