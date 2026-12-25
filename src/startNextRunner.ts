@@ -86,6 +86,11 @@ export interface RunnerDeps {
    * before it starts (#189). Absent where Wayfinder has no usage to read. A rejection keeps the ticket's model.
    */
   repick?: (item: Readonly<BatchItem>) => Promise<Repick>;
+  /**
+   * A map's next tickets, the one to start first at the front, as last read (`criticalFirst`). An auto map submits
+   * tickets as they become next, so its waiting batches share a map and are served in this order, not oldest first.
+   */
+  startOrder?: (repo: string, mapNumber: number) => readonly number[];
   intervalMs?: number;
   /** How many finished batches to keep for the page to read. */
   keep?: number;
@@ -208,7 +213,7 @@ export class StartNextRunner {
     this.ticking = (async () => {
       do {
         this.again = false;
-        for (const batch of this.batches) if (batch.status === 'running') await this.advance(batch);
+        for (const batch of this.inStartOrder()) if (batch.status === 'running') await this.advance(batch);
         await this.observeCompleted();
       } while (this.again && !this.closed);
     })().finally(() => {
@@ -223,6 +228,30 @@ export class StartNextRunner {
     this.closed = true;
     this.observing.clear();
     this.clearTimer();
+  }
+
+  /**
+   * The batches in the order they get free slots: oldest first, except that one map's running auto map batches trade
+   * places so the batch whose next queued ticket holds up the most work goes first. A batch's own order never changes.
+   */
+  private inStartOrder(): Batch[] {
+    const startOrder = this.deps.startOrder;
+    if (startOrder === undefined) return [...this.batches];
+    const isAuto = (batch: Batch): boolean => batch.auto && batch.items.some((item) => item.status === 'queued');
+    const keyOf = (batch: Batch): string => `${batch.repo.toLowerCase()}#${String(batch.mapNumber)}`;
+    const byMap = new Map<string, Batch[]>();
+    for (const batch of this.batches) if (isAuto(batch)) byMap.set(keyOf(batch), [...(byMap.get(keyOf(batch)) ?? []), batch]);
+    for (const [key, group] of byMap) {
+      const [first] = group;
+      if (first === undefined || group.length < 2) continue;
+      const order = startOrder(first.repo, first.mapNumber);
+      const rank = (batch: Batch): number => {
+        const index = order.indexOf(batch.items.find((item) => item.status === 'queued')?.ticketNumber ?? -1);
+        return index === -1 ? order.length : index;
+      };
+      byMap.set(key, [...group].sort((a, b) => rank(a) - rank(b)));
+    }
+    return this.batches.map((batch) => (isAuto(batch) ? byMap.get(keyOf(batch))?.shift() ?? batch : batch));
   }
 
   private async advance(batch: Batch): Promise<void> {

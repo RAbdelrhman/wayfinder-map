@@ -14,6 +14,8 @@ import { BackButton } from '../auth/BackButton';
 import { Icon } from '../auth/Icon';
 import { openExternal } from './openExternal';
 export { openExternal } from './openExternal';
+import { progressCounts } from './progress';
+export { STATE_ORDER } from './progress';
 import { themes } from '../auth/theme';
 import type { Theme } from '../auth/theme';
 import type { Ticket, TicketState } from '../shared';
@@ -30,12 +32,6 @@ export const STATES: Record<
   claimed: { label: 'Claimed', icon: 'person' },
   frontier: { label: 'Next up', icon: 'arrow' },
 };
-export const STATE_ORDER: TicketState[] = [
-  'done',
-  'claimed',
-  'frontier',
-  'blocked',
-];
 export function stateColor(t: Theme, state: TicketState): string {
   return state === 'done'
     ? t.textMuted
@@ -190,16 +186,7 @@ export function Progress({
   total: number;
 }) {
   const t = useTheme();
-  const counts = STATE_ORDER.map((state) => ({
-    state,
-    count: tickets
-      ? tickets.filter((item) => item.state === state).length
-      : state === 'done'
-        ? completed
-        : state === 'blocked'
-          ? Math.max(0, total - completed)
-          : 0,
-  }));
+  const { counts, remaining } = progressCounts(tickets, completed, total);
   return (
     <View>
       <View
@@ -219,6 +206,7 @@ export function Progress({
               }}
             />
           ))}
+        {remaining > 0 ? <View style={{ flex: remaining }} /> : null}
       </View>
       {tickets ? (
         <View style={styles.legend}>

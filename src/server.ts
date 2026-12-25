@@ -64,6 +64,7 @@ import type { MapWatchStateStore } from './mapWatchStore.js';
 import { markStalls, memoryStallSettings, StallSettingsStore } from './stalled.js';
 import type { StallSettingsSource } from './stalled.js';
 import { ProgressError, ProgressService, ProgressSettingsStore, readCompletedTickets } from './progress.js';
+import { criticalFirst } from './criticalFirst.js';
 import { normalizeCap } from './startNext.js';
 import type { Repick } from './autoRepick.js';
 import { StartNextRunner } from './startNextRunner.js';
@@ -830,6 +831,10 @@ export async function startServer({
       return new Set((await trackingStore.list()).filter((item) => wanted.has(item.id) && isLiveHandOff(item)).map((item) => item.id));
     },
     repick: (item): Promise<Repick> => autoMaps.repick(item),
+    startOrder: (forRepo, mapNumber) => {
+      const tickets = repositories.cached(forRepo)?.maps.find((candidate) => candidate.number === mapNumber)?.tickets ?? [];
+      return criticalFirst(tickets.filter((ticket) => ticket.state === 'frontier'), tickets).map((ticket) => ticket.number);
+    },
     onUsageStop: (batch) => {
       if (batch.auto) void autoMaps.usageStopped(batch).catch(() => undefined);
     },

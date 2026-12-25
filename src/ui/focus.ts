@@ -1,4 +1,8 @@
+import type { Lineage } from '../lineage.js';
 import type { Ticket, TicketState, TicketType } from '../types.js';
+
+export { lineage } from '../lineage.js';
+export type { Lineage } from '../lineage.js';
 
 /** What the filter chips narrow the map to: a state, a type, or the tickets with no type label. */
 export type TicketFilter = TicketState | TicketType | 'untyped' | 'in-t3';
@@ -15,38 +19,6 @@ export function matchesQuery(ticket: Ticket, query: string): boolean {
   if (needle.length === 0) return true;
   if (/^\d+$/.test(needle)) return String(ticket.number).startsWith(needle);
   return ticket.title.toLowerCase().includes(needle);
-}
-
-export interface Lineage {
-  /** Every ticket on this map the focused one waits on, directly or through others. */
-  upstream: Set<number>;
-  /** Every ticket on this map that waits on the focused one, directly or through others. */
-  downstream: Set<number>;
-}
-
-/** The focused ticket's chain in both directions. Blockers not among `tickets` are ignored; cycles stop at the first repeat. */
-export function lineage(tickets: readonly Pick<Ticket, 'number' | 'blockedBy'>[], focus: number): Lineage {
-  const onMap = new Set(tickets.map((ticket) => ticket.number));
-  const blockers = new Map<number, number[]>();
-  const dependents = new Map<number, number[]>();
-  for (const ticket of tickets) {
-    const own = ticket.blockedBy.filter((number) => onMap.has(number));
-    blockers.set(ticket.number, own);
-    for (const blocker of own) dependents.set(blocker, [...(dependents.get(blocker) ?? []), ticket.number]);
-  }
-
-  const walk = (next: Map<number, number[]>): Set<number> => {
-    const seen = new Set<number>();
-    const stack = [...(next.get(focus) ?? [])];
-    for (let number = stack.pop(); number !== undefined; number = stack.pop()) {
-      if (number === focus || seen.has(number)) continue;
-      seen.add(number);
-      stack.push(...(next.get(number) ?? []));
-    }
-    return seen;
-  };
-
-  return { upstream: walk(blockers), downstream: walk(dependents) };
 }
 
 /** Whether a blocker edge lies on the focused ticket's chain, upstream or downstream. */

@@ -362,6 +362,17 @@ describe('AutoMapService', () => {
       expect(h.submits[0]?.body.tickets.map((entry) => entry.ticket)).toEqual([11, 12]);
     });
 
+    it('submits the ticket holding up the most work first, so it gets the slot when slots are scarce', async () => {
+      const blocked = (number: number, blockedBy: number[]): Ticket => ticket(number, { state: 'blocked', blockedBy, openBlockers: blockedBy });
+      const h = harness({}, [ticket(11), ticket(12), ticket(13), blocked(14, [13]), blocked(15, [14]), blocked(16, [12])]);
+      await h.service.updateSettings({ cap: 1 });
+      await h.service.change('octo/one', 5, { op: 'enable' });
+      for (const number of [11, 12, 13]) h.emit(next(number));
+      await h.service.flush();
+      expect(h.submits[0]?.body.cap).toBe(1);
+      expect(h.submits[0]?.body.tickets.map((entry) => entry.ticket)).toEqual([13, 12, 11]);
+    });
+
     it('uses the default cap until one is saved', async () => {
       const h = harness();
       await h.service.change('octo/one', 5, { op: 'enable' });

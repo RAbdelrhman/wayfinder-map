@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { DEFAULT_HAND_OFF_CAP, normalizeCap, planStartNext, startNextFooter, startNextLabel } from './startNext.js';
+import { DEFAULT_HAND_OFF_CAP, nextToStart, normalizeCap, planStartNext, startNextFooter, startNextLabel } from './startNext.js';
 import type { StartNextInput, StartNextTicket } from './startNext.js';
 import type { TicketState, TicketType } from './types.js';
 
-function ticket(number: number, type: TicketType | null = 'task', state: TicketState = 'frontier'): StartNextTicket {
-  return { number, title: `Ticket ${String(number)}`, type, state };
+function ticket(number: number, type: TicketType | null = 'task', state: TicketState = 'frontier', blockedBy: number[] = []): StartNextTicket {
+  return { number, title: `Ticket ${String(number)}`, type, state, blockedBy };
 }
 
 function plan(overrides: Partial<StartNextInput> & Pick<StartNextInput, 'tickets'>) {
@@ -15,7 +15,7 @@ function plan(overrides: Partial<StartNextInput> & Pick<StartNextInput, 'tickets
 const kinds = (result: ReturnType<typeof plan>): string[] => result.rows.map((row) => `${String(row.ticket.number)}:${row.kind}`);
 
 describe('planStartNext ticket selection', () => {
-  it('takes only tickets that are next, in number order', () => {
+  it('takes only tickets that are next, in number order when nothing waits on them', () => {
     const result = plan({ tickets: [ticket(9), ticket(3, 'research'), ticket(4, 'task', 'blocked'), ticket(5, 'task', 'claimed'), ticket(6, 'task', 'done'), ticket(1)] });
     expect(result.rows.map((row) => row.ticket.number)).toEqual([1, 3, 9]);
   });
@@ -72,6 +72,28 @@ describe('planStartNext ticket selection', () => {
     const result = plan({ tickets: [ticket(1), ticket(2, 'grilling'), ticket(3)], live: new Map([[1, 'working']]) });
     expect(result.rows.map((row) => row.group)).toEqual(['ready', 'needs-you', 'skipped']);
     expect(result.ready).toBe(1);
+  });
+});
+
+describe('critical tickets first', () => {
+  /** #9 holds up #10 and #11, #2 holds up #12, #1 holds up nothing. */
+  const waiting = [ticket(10, 'task', 'blocked', [9]), ticket(11, 'task', 'blocked', [10]), ticket(12, 'task', 'blocked', [2])];
+
+  it('gives the scarce slots to the tickets holding up the most work and queues the rest in that order', () => {
+    const result = plan({ tickets: [ticket(1), ticket(2), ticket(9), ...waiting], cap: 1 });
+    expect(result.rows.map((row) => [row.ticket.number, row.kind, row.queuePosition])).toEqual([[9, 'start', null], [2, 'queue', 1], [1, 'queue', 2]]);
+  });
+
+  it('orders the needs-you tickets the same way, still after the ready ones and unticked', () => {
+    const result = plan({ tickets: [ticket(1), ticket(2, 'grilling'), ticket(9, 'prototype'), ...waiting] });
+    expect(kinds(result)).toEqual(['1:start', '9:unticked', '2:unticked']);
+  });
+
+  it('names the ticket Start next lists first, and a needs-you one only when nothing else is next', () => {
+    expect(nextToStart([ticket(1), ticket(2), ticket(9), ...waiting])?.number).toBe(9);
+    expect(nextToStart([ticket(1), ticket(9, 'grilling'), ...waiting])?.number).toBe(1);
+    expect(nextToStart([ticket(2, 'grilling'), ticket(9, 'grilling'), ...waiting])?.number).toBe(9);
+    expect(nextToStart(waiting)).toBeUndefined();
   });
 });
 

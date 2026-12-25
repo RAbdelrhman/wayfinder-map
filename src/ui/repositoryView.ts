@@ -1,4 +1,5 @@
-import type { MapSettlement, MapSnapshot, PublicMap, Ticket, WayfinderMap } from '../types.js';
+import type { MapSettlement, MapSnapshot, PublicMap, WayfinderMap } from '../types.js';
+import { nextToStart } from '../startNext.js';
 import { archivedMapsPath, mapPath, repoPath } from '../repoRoutes.js';
 import { newMapPath } from './newMap.js';
 import { STATE_ORDER, STATE_STYLE, countStates, miniRing, repoIconHtml } from './chrome.js';
@@ -139,10 +140,6 @@ function stateCounts(map: WayfinderMap): string {
   return rows || '<span>No tickets yet</span>';
 }
 
-function nextTicket(map: WayfinderMap): Ticket | undefined {
-  return map.tickets.find((ticket) => ticket.state === 'frontier');
-}
-
 function plural(count: number, one: string): string {
   return `${String(count)} ${one}${count === 1 ? '' : 's'}`;
 }
@@ -209,7 +206,7 @@ function previewLink(map: WayfinderMap, eyebrow: string, label: string, href: st
 }
 
 function activeDetail(repo: string, map: WayfinderMap, state: RepositoryPageState, running: number, needsYou: number): string {
-  const next = nextTicket(map);
+  const next = nextToStart(map.tickets);
   const eyebrow = `Map · #${String(map.number)} · ${map.open ? 'Active' : 'Active, closed on GitHub'}`;
   return `<aside class="maps-detail" aria-labelledby="maps-detail-title">
       ${previewLink(map, eyebrow, `Open map #${String(map.number)}: ${map.title}`, mapPath(repo, map.number))}
