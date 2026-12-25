@@ -1266,7 +1266,7 @@ function ticketHtml(map: WayfinderMap, ticket: Ticket): string {
       ${startable === null ? `<div class="runwith" id="runwith">${runWithHtml(ticket.number)}</div>` : ''}
       <div id="launch-slot">${launchSlotHtml(ticket, trackedHandOff)}</div>
     </div>
-    <details class="sec"><summary>Prompt this sends</summary><pre class="prompt" id="prompt-preview">…</pre></details>
+    ${promptSectionHtml(ticket.number)}
     <div class="body-text prose">${ticket.body.trim().length === 0 ? '<p class="none">No description on the issue.</p>' : renderMarkdown(ticket.body)}</div>`;
 }
 
@@ -1419,6 +1419,8 @@ function refreshLaunch(): void {
   const slot = document.getElementById('launch-slot');
   const ticket = selectedTicket();
   if (slot !== null && ticket !== null) setTrustedHtml(slot, launchSlotHtml(ticket, ticketHandOff(currentMap(), ticket.number)));
+  // The clone decides whether a start prepares a worktree, which the prompt names.
+  if (ticket !== null && promptOpenFor === promptKey(ticket.number)) void loadPromptPreview();
 }
 
 /** Take a clone for this repository: one the user typed in the list, or one they pick in a folder dialog. */
@@ -1444,6 +1446,57 @@ async function setClone(body: { choose: true } | { path: string }): Promise<void
   }
 }
 
+/* ---------- prompt preview ---------- */
+
+/** The ticket whose "Prompt this sends" is open, so a redraw keeps it open. */
+let promptOpenFor: string | null = null;
+let promptPreview: { key: string; text: string } | null = null;
+let promptRequest = 0;
+
+function promptKey(ticketNumber: number): string {
+  return `${repoName().toLowerCase()}#${String(currentMap()?.number ?? 0)}#${String(ticketNumber)}`;
+}
+
+function promptSectionHtml(ticketNumber: number): string {
+  const key = promptKey(ticketNumber);
+  const text = promptPreview?.key === key ? promptPreview.text : '…';
+  return `<details class="sec" id="prompt-section"${promptOpenFor === key ? ' open' : ''}><summary>Prompt this sends</summary><pre class="prompt" id="prompt-preview">${escapeHtml(text)}</pre></details>`;
+}
+
+function showPrompt(key: string, text: string): void {
+  // Any preview still loading is older than this one.
+  promptRequest += 1;
+  promptPreview = { key, text };
+  const preview = document.getElementById('prompt-preview');
+  if (preview !== null && selected !== null && promptKey(selected) === key) preview.textContent = text;
+}
+
+/** Read the prompt a start would send. The server only builds it: nothing starts and nothing is copied. */
+async function loadPromptPreview(): Promise<void> {
+  const map = currentMap();
+  if (map === null || selected === null) return;
+  const key = promptKey(selected);
+  const live = ticketHandOff(map, selected);
+  // A running hand-off already sent its prompt; one built now would name another branch.
+  if (live !== undefined && isLiveHandOff(live) && promptPreview?.key === key) return;
+  const request = (promptRequest += 1);
+  try {
+    const response = await fetch(scopedApiPath(repoName(), 'hand-off'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ map: map.number, ticket: selected, preview: true }),
+    });
+    const body = (await response.json()) as { prompt?: string; error?: string };
+    if (!response.ok || typeof body.prompt !== 'string') throw new Error(body.error ?? 'Try again.');
+    if (request === promptRequest) showPrompt(key, body.prompt);
+  } catch (error) {
+    // Keep a prompt that already loaded; otherwise say why there is none.
+    if (request !== promptRequest || promptPreview?.key === key) return;
+    const preview = document.getElementById('prompt-preview');
+    if (preview !== null && selected !== null && promptKey(selected) === key) preview.textContent = `Could not load the prompt. ${(error as Error).message}`;
+  }
+}
+
 /* ---------- hand-off ---------- */
 
 async function handOff(copyOnly: boolean): Promise<void> {
@@ -1455,6 +1508,7 @@ async function handOff(copyOnly: boolean): Promise<void> {
     return;
   }
 
+  const sentPromptKey = promptKey(selected);
   const button = document.getElementById('start-thread');
   const topbarButton = document.getElementById('map-start');
   if (button instanceof HTMLButtonElement && !copyOnly) button.disabled = true;
@@ -1484,8 +1538,7 @@ async function handOff(copyOnly: boolean): Promise<void> {
       return;
     }
 
-    const preview = document.getElementById('prompt-preview');
-    if (preview !== null && typeof body.prompt === 'string') preview.textContent = body.prompt;
+    if (typeof body.prompt === 'string') showPrompt(sentPromptKey, body.prompt);
 
     if (typeof body.error === 'string') {
       toast(body.error, 9000);
@@ -1813,6 +1866,14 @@ els.inspector.addEventListener('click', (event) => {
     if (clone instanceof HTMLSelectElement) void setClone({ path: clone.value });
   }
 });
+
+// `toggle` does not bubble. It also fires when a redraw inserts the section already open, which reloads the prompt.
+els.inspector.addEventListener('toggle', (event) => {
+  const section = event.target;
+  if (!(section instanceof HTMLDetailsElement) || section.id !== 'prompt-section' || selected === null) return;
+  promptOpenFor = section.open ? promptKey(selected) : null;
+  if (section.open) void loadPromptPreview();
+}, true);
 
 els.inspector.addEventListener('change', (event) => {
   const target = event.target;
