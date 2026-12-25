@@ -68,8 +68,10 @@ export function createSessionStore(store: KeyValueStore): SessionStore {
     save: session => serialize(() => write(session)),
     saveRenewed: session => serialize(async () => {
       const raw = await store.get(SESSION_KEY);
-      const stored = raw === null ? null : parseSession(raw);
-      if (stored?.login === session.login && stored.signedInAt === session.signedInAt) await write(session);
+      if (raw === null) return;
+      const stored = parseSession(raw);
+      if (!stored) throw new Error('Unreadable GitHub session');
+      if (stored.login === session.login && stored.signedInAt === session.signedInAt) await write(session);
     }),
     reject: session => serialize(async () => {
       const raw = await store.get(SESSION_KEY);

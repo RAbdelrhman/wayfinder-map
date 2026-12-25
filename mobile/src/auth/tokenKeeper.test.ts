@@ -19,10 +19,14 @@ const signedIn: Session = {
 async function setup(session: Session = signedIn) {
   const data = new Map<string, string>();
   let locked = false;
+  let held: Promise<void> | undefined;
+  let writing = false;
   const store = createSessionStore({
     get: async key => data.get(key) ?? null,
     set: async (key, value) => {
       if (locked) throw new Error('locked');
+      writing = true;
+      await held;
       data.set(key, value);
     },
     remove: async key => void data.delete(key),
@@ -61,6 +65,12 @@ async function setup(session: Session = signedIn) {
   return {
     ...launch(session), launch, clock, github, store, data, refreshes, rejected, fetcher,
     lock: (value: boolean) => { locked = value; },
+    holdWrites: () => {
+      let open!: () => void;
+      writing = false;
+      held = new Promise(resolve => { open = resolve; });
+      return { waiting: () => writing, now: open };
+    },
     answerRefreshWith: (reply: (() => Promise<Response>) | undefined) => { intercept = reply; },
   };
 }
@@ -101,11 +111,31 @@ describe('staying signed in past the eight-hour expiry', () => {
   });
 
   it('renews after a 401 when the phone clock hides the expiry', async () => {
-    const { api, github, rejected } = await setup();
+    const { api, github, rejected, fetcher } = await setup();
     github.expiresAt = 0;
     await expect(api.githubRead('/issues')).resolves.toEqual([]);
     expect(github.serial).toBe(2);
     expect(rejected).not.toHaveBeenCalled();
+    // The old token went out and was refused twice before the renewal.
+    expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
+      'https://api.github.com/issues',
+      'https://api.github.com/user',
+      'https://github.com/login/oauth/access_token',
+      'https://api.github.com/issues',
+    ]);
+  });
+
+  it('sends nothing with the new token until it is stored', async () => {
+    const { api, clock, fetcher, store, holdWrites } = await setup();
+    const release = holdWrites();
+    clock.now += 11 * HOUR;
+    const read = api.githubRead('/issues');
+    await vi.waitFor(() => expect(release.waiting()).toBe(true));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    release.now();
+    await expect(read).resolves.toEqual([]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(await store.load()).toMatchObject({ token: 'gho_2' });
   });
 });
 

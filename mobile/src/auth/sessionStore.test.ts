@@ -70,6 +70,13 @@ describe('createSessionStore', () => {
     expect(await store.load()).toBeNull();
   });
 
+  it('does not report a renewed token as saved over an unreadable entry', async () => {
+    const kv = memoryStore();
+    kv.data.set(SESSION_KEY, 'garbled');
+    await expect(createSessionStore(kv).saveRenewed(session)).rejects.toThrow('Unreadable');
+    expect(kv.data.get(SESSION_KEY)).toBe('garbled');
+  });
+
   it('clear removes the session', async () => {
     const kv = memoryStore();
     const store = createSessionStore(kv);
