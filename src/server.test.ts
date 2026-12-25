@@ -1396,7 +1396,7 @@ describe('local clone for a hand-off', () => {
       const response = await fetch(`${running.url}/api/repos/octo/one/hand-off`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', origin: running.url },
-        body: JSON.stringify({ map: 5, ticket, preview: true }),
+        body: JSON.stringify({ map: 5, ticket, preview: true, copyOnly: true }),
       });
       expect(response.status).toBe(200);
       return await response.json() as Record<string, unknown>;

@@ -563,7 +563,7 @@ describe('the prompt preview', () => {
     expect(app.fetch).not.toHaveBeenCalled();
     app.toggle(true);
     expect(app.fetch.mock.calls[0]?.[0]).toBe('/api/repos/Owner/repo/hand-off');
-    expect(JSON.parse(app.fetch.mock.calls[0]?.[1].body ?? '')).toEqual({ map: 5, ticket: 11, preview: true });
+    expect(JSON.parse(app.fetch.mock.calls[0]?.[1].body ?? '')).toEqual({ map: 5, ticket: 11, preview: true, copyOnly: true });
     app.replies[0]?.({ prompt: 'Do <b>this</b>' });
     await app.settle();
     expect(app.text()).toBe('Do <b>this</b>');

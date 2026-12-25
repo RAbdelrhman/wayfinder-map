@@ -1484,7 +1484,8 @@ async function loadPromptPreview(): Promise<void> {
     const response = await fetch(scopedApiPath(repoName(), 'hand-off'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ map: map.number, ticket: selected, preview: true }),
+      // A server too old to know `preview` would start the ticket for real; with copyOnly it can only copy the prompt.
+      body: JSON.stringify({ map: map.number, ticket: selected, preview: true, copyOnly: true }),
     });
     const body = (await response.json()) as { prompt?: string; error?: string };
     if (!response.ok || typeof body.prompt !== 'string') throw new Error(body.error ?? 'Try again.');
