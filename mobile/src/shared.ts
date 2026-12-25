@@ -2,6 +2,7 @@
 export { parseMapBody, parseBlockedByLine, parseChildNumbers } from '../../src/mapBody';
 export { isMapShown, mapVisibility } from '../../src/visibility';
 export { criticalPath } from '../../src/criticalPath';
+export { criticalFirst } from '../../src/criticalFirst';
 export { assignLayers } from '../../src/layout';
 export { ticketStateOf } from '../../src/ticketState';
 export { TICKET_TYPES } from '../../src/types';

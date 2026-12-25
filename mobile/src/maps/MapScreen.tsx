@@ -1,7 +1,8 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { Icon } from '../auth/Icon';
 import { followedMaps, useBrowse, useResource } from './BrowseProvider';
 import { isGithubAccessDenied, mayViewMap } from './github';
 import type { MapDetail } from './github';
@@ -20,6 +21,7 @@ import {
   useTheme,
 } from './components';
 import { Markdown } from './Markdown';
+import { nextFirst } from './nextFirst';
 import { isMapDetail } from './validate';
 import type { TicketState } from '../shared';
 
@@ -49,6 +51,7 @@ export function MapScreen() {
   const { api, session } = useBrowse();
   const t = useTheme();
   const [tab, setTab] = useState<'path' | 'tickets' | 'brief'>('path');
+  const [doneOpen, setDoneOpen] = useState(false);
   const [filter, setFilter] = useState<TicketState | 'all'>('all');
   const load = useCallback(
     async (signal: AbortSignal) => {
@@ -80,6 +83,7 @@ export function MapScreen() {
     canUseCached,
   );
   const map = resource.data;
+  const groups = useMemo(() => (map ? nextFirst(map.tickets) : null), [map]);
   const openTicket = (number: number) =>
     router.push({
       pathname: '/ticket',
@@ -116,32 +120,131 @@ export function MapScreen() {
                   completed={map.completed}
                   total={map.total}
                 />
-                {[...new Set(Object.values(map.layers))]
-                  .sort((a, b) => a - b)
-                  .map((layer) => (
-                    <View key={layer}>
-                      <Section>
-                        {layer === 0
-                          ? 'Can start now or already moving'
-                          : `Step ${layer + 1} · after step ${layer}`}
-                      </Section>
+                {groups?.calm ? (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      gap: 12,
+                      marginTop: 18,
+                      padding: 14,
+                      borderWidth: 1,
+                      borderRadius: 12,
+                      borderColor: t.hairline,
+                      backgroundColor: t.surface,
+                    }}
+                  >
+                    <Icon name="clock" color={t.textMuted} />
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={{
+                          color: t.textPrimary,
+                          fontSize: 15.5,
+                          lineHeight: 21,
+                          fontWeight: '600',
+                        }}
+                      >
+                        Nothing to start right now
+                      </Text>
+                      <Text
+                        style={{
+                          color: t.textSecondary,
+                          fontSize: 14,
+                          lineHeight: 21,
+                        }}
+                      >
+                        {groups.calm}
+                      </Text>
+                    </View>
+                  </View>
+                ) : null}
+                {(
+                  [
+                    ['Can start now', groups?.start],
+                    ['Already moving', groups?.moving],
+                  ] as const
+                ).map(([label, tickets]) =>
+                  tickets?.length ? (
+                    <View key={label}>
+                      <Section>{label}</Section>
                       <View style={{ gap: 8 }}>
-                        {map.tickets
-                          .filter(
-                            (ticket) => map.layers[ticket.number] === layer,
-                          )
-                          .map((ticket) => (
-                            <TicketRow
-                              key={ticket.number}
-                              ticket={ticket}
-                              tile
-                              typeIcon
-                              onPress={() => openTicket(ticket.number)}
-                            />
-                          ))}
+                        {tickets.map((ticket) => (
+                          <TicketRow
+                            key={ticket.number}
+                            ticket={ticket}
+                            tile
+                            typeIcon
+                            onPress={() => openTicket(ticket.number)}
+                          />
+                        ))}
                       </View>
                     </View>
-                  ))}
+                  ) : null,
+                )}
+                {groups?.waiting.length ? (
+                  <>
+                    <Section>Waiting</Section>
+                    <Card>
+                      {groups.waiting.map((ticket) => (
+                        <TicketRow
+                          key={ticket.number}
+                          ticket={ticket}
+                          onPress={() => openTicket(ticket.number)}
+                        />
+                      ))}
+                    </Card>
+                  </>
+                ) : null}
+                {groups?.done.length ? (
+                  <>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Done, ${groups.done.length} ${groups.done.length === 1 ? 'ticket' : 'tickets'}`}
+                      accessibilityState={{ expanded: doneOpen }}
+                      onPress={() => setDoneOpen(!doneOpen)}
+                      style={({ pressed }) => ({
+                        minHeight: 52,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 10,
+                        marginTop: 12,
+                        marginBottom: 8,
+                        paddingHorizontal: 14,
+                        borderWidth: 1,
+                        borderRadius: 12,
+                        borderColor: t.hairline,
+                        backgroundColor: pressed ? t.wash : t.surface,
+                      })}
+                    >
+                      <Icon name="check" color={t.textMuted} size={18} />
+                      <Text
+                        style={{ flex: 1, color: t.textPrimary, fontSize: 15 }}
+                      >
+                        Done
+                      </Text>
+                      <Text style={{ color: t.textMuted, fontSize: 15 }}>
+                        {groups.done.length}
+                      </Text>
+                      <View
+                        style={
+                          doneOpen && { transform: [{ rotate: '180deg' }] }
+                        }
+                      >
+                        <Icon name="down" color={t.textMuted} size={18} />
+                      </View>
+                    </Pressable>
+                    {doneOpen ? (
+                      <Card>
+                        {groups.done.map((ticket) => (
+                          <TicketRow
+                            key={ticket.number}
+                            ticket={ticket}
+                            onPress={() => openTicket(ticket.number)}
+                          />
+                        ))}
+                      </Card>
+                    ) : null}
+                  </>
+                ) : null}
                 {map.tickets.length === 0 ? (
                   <Text style={{ color: t.textMuted, marginTop: 24 }}>
                     No tickets on this map yet.
