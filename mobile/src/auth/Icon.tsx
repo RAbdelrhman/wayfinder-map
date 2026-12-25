@@ -38,7 +38,9 @@ export type IconName =
   | 'unlink'
   | 'alert'
   | 'send'
-  | 'eye';
+  | 'eye'
+  | 'image'
+  | 'expand';
 
 export function Icon({
   name,
@@ -198,6 +200,14 @@ export function Icon({
           <Circle cx={12} cy={12} r={3} />
         </>
       )}
+      {name === 'image' && (
+        <>
+          <Rect x={3} y={4} width={18} height={16} rx={2} />
+          <Circle cx={8.5} cy={9.5} r={1.5} />
+          <Path d="m4 18 5-5 4 4 3-3 4 4" />
+        </>
+      )}
+      {name === 'expand' && <Path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
       {name === 'send' && <Path d="m22 2-7 20-4-9-9-4zM22 2 11 13" />}
     </Svg>
   );

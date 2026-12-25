@@ -1,18 +1,31 @@
+import { memo, useMemo } from 'react';
 import { Text, View } from 'react-native';
 import { openExternal, useTheme } from './components';
+import { TicketImage } from './TicketImage';
+import { TicketTable } from './TicketTable';
+import { ticketText } from './ticketText';
+import type { Cell } from './ticketText';
 
-/** Render issue Markdown as native text. No HTML or remote scripts enter the app. */
-export function Markdown({
+/**
+ * Render issue Markdown as native text, tables and images. No HTML or remote scripts enter the app. `page` is the issue
+ * or comment the text is in, as an API path under the repository, and `url` the same on github.com.
+ */
+export const Markdown = memo(function Markdown({
   body,
   repo,
+  page,
+  url: pageUrl,
   onIssue,
 }: {
   body: string;
   repo: string;
+  page: string;
+  url: string;
   onIssue?: (number: number) => void;
 }) {
   const t = useTheme();
-  const clean = body.replace(/<!--[\s\S]*?-->/g, '').replace(/\r/g, '');
+  const { blocks, images } = useMemo(() => ticketText(body), [body]);
+  const source = { page: `/repos/${repo}/${page}`, url: pageUrl };
   const inline = (text: string) =>
     text
       .split(
@@ -74,17 +87,67 @@ export function Markdown({
           );
         return part;
       });
-  let code = false;
+  const cell = (head: Cell[] | null) =>
+    function TableCell(content: Cell, column: number, header: boolean) {
+      const name = head?.[column]?.filter((piece) => typeof piece === 'string').join(' ');
+      return content.map((piece, index) =>
+        typeof piece === 'string' ? (
+          <Text
+            key={index}
+            selectable
+            accessibilityRole={header ? 'header' : 'text'}
+            // Says which column a value is in. Text with a link keeps its own label, so the link stays reachable.
+            {...(!header && name && !/https?:|\]\(|#\d/.test(piece)
+              ? { accessibilityLabel: `${name}: ${piece.replace(/\*\*|`/g, '')}` }
+              : {})}
+            style={{
+              color: header || column === 0 ? t.textPrimary : t.textSecondary,
+              fontSize: 13,
+              lineHeight: 18,
+              fontWeight: header ? '600' : column === 0 ? '500' : '400',
+            }}
+          >
+            {inline(piece)}
+          </Text>
+        ) : (
+          <TicketImage
+            key={index}
+            image={piece}
+            total={images.length}
+            source={source}
+            small
+          />
+        ),
+      );
+    };
   return (
     <View>
-      {clean.split('\n').map((line, index) => {
-        if (/^```/.test(line)) {
-          code = !code;
-          return null;
-        }
-        if (!line.trim()) return <View key={index} style={{ height: 8 }} />;
-        const heading = /^#{1,6}\s+(.+)/.exec(line);
-        const list = /^\s*[-*]\s+(?:\[([ xX])\]\s*)?(.*)/.exec(line);
+      {blocks.map((block, index) => {
+        if (block.kind === 'gap')
+          return <View key={index} style={{ height: 8 }} />;
+        if (block.kind === 'image')
+          return (
+            <TicketImage
+              key={`${index} ${block.image.src}`}
+              image={block.image}
+              total={images.length}
+              source={source}
+            />
+          );
+        if (block.kind === 'table')
+          return (
+            <TicketTable
+              key={index}
+              head={block.head}
+              rows={block.rows}
+              cell={cell(block.head)}
+            />
+          );
+        const heading = block.kind === 'heading';
+        const code = block.kind === 'code';
+        const list = code
+          ? null
+          : /^\s*[-*]\s+(?:\[([ xX])\]\s*)?(.*)/.exec(block.text);
         return (
           <Text
             key={index}
@@ -100,15 +163,16 @@ export function Markdown({
               backgroundColor: code ? t.wash : undefined,
             }}
           >
-            {inline(
-              heading?.[1] ??
-                (list
-                  ? `${list[1] !== undefined ? (list[1].toLowerCase() === 'x' ? '☑' : '☐') : '•'} ${list[2] ?? ''}`
-                  : line),
-            )}
+            {code
+              ? block.text
+              : inline(
+                  !heading && list
+                    ? `${list[1] !== undefined ? (list[1].toLowerCase() === 'x' ? '☑' : '☐') : '•'} ${list[2] ?? ''}`
+                    : block.text,
+                )}
           </Text>
         );
       })}
     </View>
   );
-}
+});

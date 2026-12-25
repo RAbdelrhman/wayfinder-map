@@ -308,6 +308,11 @@ export class MobileGithub {
     return this.list(path, signal);
   }
 
+  /** An issue or comment as GitHub renders it. Its images carry short-lived signed links. */
+  async bodyHtml(path: string): Promise<string> {
+    return string(object(await this.get(path, undefined, undefined, 'application/vnd.github.html+json')).body_html);
+  }
+
   async postCanvasFeedback(repo: string, ticket: number, message: string) {
     if (!validRef({ repo, number: ticket }) || !isCanvasNotesComment(message)) throw new Error('Invalid feedback.');
     const result = object(await this.get(`/repos/${repo}/issues/${ticket}/comments`, undefined, { body: message }));
@@ -369,7 +374,7 @@ export class MobileGithub {
     return raw.content.replace(/\s/g, '');
   }
 
-  private async get(path: string, signal?: AbortSignal, body?: unknown): Promise<unknown> {
+  private async get(path: string, signal?: AbortSignal, body?: unknown, accept = 'application/vnd.github+json'): Promise<unknown> {
     if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) throw new Error('Invalid GitHub path.');
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -382,7 +387,7 @@ export class MobileGithub {
         headers: {
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
           Authorization: `Bearer ${await this.waitFor(this.tokens.token(), controller.signal)}`,
-          Accept: 'application/vnd.github+json',
+          Accept: accept,
           'X-GitHub-Api-Version': '2026-03-10',
         },
         signal: controller.signal,

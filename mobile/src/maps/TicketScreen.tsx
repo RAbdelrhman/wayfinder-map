@@ -116,15 +116,18 @@ export function TicketScreen() {
       label="Ticket sections"
     />
   );
-  const openTicket = (number: number) =>
-    router.push({
-      pathname: '/ticket',
-      params: {
-        repo: ref.repo,
-        number,
-        ...(params.mapNumber ? { mapNumber: params.mapNumber } : {}),
-      },
-    });
+  const openTicket = useCallback(
+    (number: number) =>
+      router.push({
+        pathname: '/ticket',
+        params: {
+          repo: ref.repo,
+          number,
+          ...(params.mapNumber ? { mapNumber: params.mapNumber } : {}),
+        },
+      }),
+    [ref.repo, params.mapNumber],
+  );
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
   const banner =
     ticket?.state === 'blocked'
@@ -207,6 +210,8 @@ export function TicketScreen() {
                 <Markdown
                   body={ticket.body || 'No description provided.'}
                   repo={ref.repo}
+                  page={`issues/${ref.number}`}
+                  url={ticket.url}
                   onIssue={openTicket}
                 />
               </>
@@ -271,6 +276,8 @@ export function TicketScreen() {
                       <Markdown
                         body={comment.body}
                         repo={ref.repo}
+                        page={`issues/comments/${comment.id}`}
+                        url={comment.url}
                         onIssue={openTicket}
                       />
                     </View>

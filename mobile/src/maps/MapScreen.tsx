@@ -84,11 +84,14 @@ export function MapScreen() {
   );
   const map = resource.data;
   const groups = useMemo(() => (map ? nextFirst(map.tickets) : null), [map]);
-  const openTicket = (number: number) =>
-    router.push({
-      pathname: '/ticket',
-      params: { repo: ref.repo, number, mapNumber: ref.number },
-    });
+  const openTicket = useCallback(
+    (number: number) =>
+      router.push({
+        pathname: '/ticket',
+        params: { repo: ref.repo, number, mapNumber: ref.number },
+      }),
+    [ref.repo, ref.number],
+  );
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
   return (
     <Page>
@@ -325,6 +328,8 @@ export function MapScreen() {
                           <Markdown
                             body={map.sections[key]}
                             repo={ref.repo}
+                            page={`issues/${ref.number}`}
+                            url={map.url}
                             onIssue={openTicket}
                           />
                         </View>
