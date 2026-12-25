@@ -18,6 +18,7 @@ export const themes = {
     stateBlocked: '#fab219',
     handoffWorking: '#1d5fa8',
     handoffPrReady: '#087008',
+    handoffNeedsYou: '#7a5200',
   },
   dark: {
     surface: '#1a1a19',
@@ -37,6 +38,7 @@ export const themes = {
     stateBlocked: '#fab219',
     handoffWorking: '#7fb3ff',
     handoffPrReady: '#58d66a',
+    handoffNeedsYou: '#f6c453',
   },
 };
 
