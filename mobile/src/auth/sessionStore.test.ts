@@ -43,6 +43,40 @@ describe('createSessionStore', () => {
     expect(await store.load()).toEqual({ ...session, name: null });
   });
 
+  it('keeps the refresh token over a restart and drops an unreadable one', async () => {
+    const kv = memoryStore();
+    const expiring = { ...session, refresh: { token: 'ghr_abc', expiresAt: 2_000_000 } };
+    await createSessionStore(kv).save(expiring);
+    expect(await createSessionStore(kv).load()).toEqual(expiring);
+    kv.data.set(SESSION_KEY, JSON.stringify({ ...session, refresh: { token: 'ghr_abc' } }));
+    expect(await createSessionStore(kv).load()).toEqual(session);
+  });
+
+  it('stores a renewed token only for the sign-in it belongs to', async () => {
+    const kv = memoryStore();
+    const store = createSessionStore(kv);
+    const renewed = { ...session, token: 'gho_new' };
+    await store.save(session);
+    await store.saveRenewed(renewed);
+    expect(await store.load()).toEqual(renewed);
+
+    const later = { ...session, token: 'gho_later', signedInAt: 2_000_000 };
+    await store.save(later);
+    await store.saveRenewed(renewed);
+    expect(await store.load()).toEqual(later);
+
+    await store.clear();
+    await store.saveRenewed(renewed);
+    expect(await store.load()).toBeNull();
+  });
+
+  it('does not report a renewed token as saved over an unreadable entry', async () => {
+    const kv = memoryStore();
+    kv.data.set(SESSION_KEY, 'garbled');
+    await expect(createSessionStore(kv).saveRenewed(session)).rejects.toThrow('Unreadable');
+    expect(kv.data.get(SESSION_KEY)).toBe('garbled');
+  });
+
   it('clear removes the session', async () => {
     const kv = memoryStore();
     const store = createSessionStore(kv);
