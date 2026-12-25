@@ -22,13 +22,33 @@ export function notesStore(storage: Storage) {
   return {
     load: (key: string) => inOrder(key, () => read(key)),
     update: (key: string, change: (notes: Note[]) => Note[]) => inOrder(key, () => write(key, change)),
-    /** Rejects only when the post failed. `null` means it was posted, but the phone could not save that. */
-    post: (key: string, sent: Note[], send: (notes: Note[]) => Promise<void>) => inOrder(key, async () => {
-      await send(sent);
-      return write(key, notes => markPosted(notes, sent)).catch(() => null);
-    }),
+    /**
+     * Sends one comment for several options, once every one of them is free. Rejects only when sending failed.
+     * `null` means it was posted, but the phone could not save that.
+     */
+    async post(sent: { key: string; notes: Note[] }[], send: () => Promise<void>): Promise<Map<string, Note[]> | null> {
+      const free: Promise<void>[] = [];
+      let start = () => {};
+      const turn = new Promise<void>(resolve => { start = resolve; });
+      const posted = turn.then(() => Promise.all(free)).then(send);
+      const saving = sent.map(({ key, notes }) => {
+        let ready = () => {};
+        free.push(new Promise<void>(resolve => { ready = resolve; }));
+        return inOrder(key, async () => {
+          ready();
+          await posted;
+          return write(key, saved => markPosted(saved, notes)).then(saved => [key, saved] as const, () => null);
+        });
+      });
+      start();
+      const results = await Promise.all(saving);
+      const saved = results.filter(result => result !== null);
+      return saved.length === results.length ? new Map(saved) : null;
+    },
   };
 }
+
+export type NotesStore = ReturnType<typeof notesStore>;
 
 const drafts = new Map<string, Draft>();
 

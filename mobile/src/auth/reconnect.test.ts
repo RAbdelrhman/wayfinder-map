@@ -47,8 +47,9 @@ describe('GitHub recovery', () => {
   it('does not resend a comment when a profile check succeeds', async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(new Response('', { status: 401 }))
       .mockResolvedValueOnce(Response.json({ login: session.login }));
-    const message = feedbackComment({ branch: 'prototype/1', sha: 'a'.repeat(40) },
-      { id: 'page', title: 'Layout' }, { id: 'A', name: 'Alpha' }, [{ name: 'Back', path: ['#back'], text: 'Move' }]);
+    const option = { key: 'a', page: { id: 'page', title: 'Layout' }, item: { id: 'A', name: 'Alpha' } };
+    const message = feedbackComment({ branch: 'prototype/1', sha: 'a'.repeat(40) }, [option],
+      [{ option, notes: [{ name: 'Back', path: ['#back'], text: 'Move' }] }]);
     expect(message).toContain('<!-- wayfinder:notes v1 ');
     expect(message).toContain('"selector":"#back"');
     await expect(new MobileGithub(session.token, fetcher, vi.fn()).postCanvasFeedback('me/repo', 1, message)).rejects.toThrow();
