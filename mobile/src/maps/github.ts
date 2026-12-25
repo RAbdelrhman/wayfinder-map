@@ -14,6 +14,7 @@ import type { UnavailableFollow } from './unreadableFollows';
 import { OBJECT_NODE_QUERY, resolveObjectDestination } from '../../../src/objectLookup';
 import type { ObjectLink } from '../../../src/objectLinks';
 import { isCanvasNotesComment } from '../../../src/canvasNotes';
+import { fixedToken, type TokenSource } from '../auth/tokenKeeper';
 
 export type MapRef = { repo: string; number: number };
 export type MapViewer = { login: string; follows: readonly MapRef[] };
@@ -218,18 +219,19 @@ async function pool<T, U>(
 
 /** Phone reads GitHub directly and never imports the desktop's Node/gh client. */
 export class MobileGithub {
+  private readonly tokens: TokenSource;
   constructor(
-    private readonly token: string,
+    token: string | TokenSource,
     private readonly fetcher: typeof fetch = fetch,
     private readonly onRejected?: () => void,
-  ) {}
+  ) {
+    this.tokens = typeof token === 'string' ? fixedToken(token) : token;
+  }
 
   private checking: Promise<boolean | undefined> | undefined;
 
-  // Only the authenticated-user endpoint can confirm that the entire session
-  // is invalid. Concurrent map and canvas requests share one confirmation.
-  private async waitForSession(signal: AbortSignal) {
-    const check = this.checkSession();
+  // A cancelled caller stops waiting; the shared check or renewal carries on for the others.
+  private async waitFor<T>(shared: Promise<T>, signal: AbortSignal) {
     let abort: () => void;
     const cancelled = new Promise<never>((_, reject) => {
       abort = () => reject(Object.assign(new Error('Request aborted'), { name: 'AbortError' }));
@@ -237,31 +239,39 @@ export class MobileGithub {
       if (signal.aborted) abort();
     });
     try {
-      return await Promise.race([check, cancelled]);
+      return await Promise.race([shared, cancelled]);
     } finally {
       signal.removeEventListener('abort', abort!);
     }
   }
 
+  // Only the authenticated-user endpoint can confirm that the token is invalid, and only a refused renewal that the
+  // session is. Concurrent map and canvas requests share one confirmation.
   private checkSession() {
     if (this.checking) return this.checking;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
-    this.checking = this.fetcher('https://api.github.com/user', {
-      headers: { Authorization: `Bearer ${this.token}`, 'Cache-Control': 'no-cache' },
-      signal: controller.signal,
-    }).then(async reply => {
-      if (reply.status === 401) {
-        this.onRejected?.();
-        return false;
-      }
-      if (reply.ok && typeof object(await reply.json()).login === 'string') return true;
-      return undefined;
-    }).catch(() => undefined).finally(() => {
-      clearTimeout(timer);
+    this.checking = this.confirmSession().catch(() => undefined).finally(() => {
       this.checking = undefined;
     });
     return this.checking;
+  }
+
+  private async confirmSession(): Promise<boolean | undefined> {
+    const token = await this.tokens.token();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const reply = await this.fetcher('https://api.github.com/user', {
+        headers: { Authorization: `Bearer ${token}`, 'Cache-Control': 'no-cache' },
+        signal: controller.signal,
+      });
+      if (reply.status !== 401)
+        return reply.ok && typeof object(await reply.json()).login === 'string' ? true : undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+    const outcome = await this.tokens.renew(token);
+    if (outcome === 'refused') this.onRejected?.();
+    return outcome === 'unavailable' ? undefined : outcome === 'renewed';
   }
 
   async prototypeHead(repo: string, branch: string | undefined, signal?: AbortSignal) {
@@ -356,11 +366,11 @@ export class MobileGithub {
     if (signal?.aborted) controller.abort();
     const timer = setTimeout(abort, 20_000);
     try {
-      const request = () => this.fetcher(`https://api.github.com${path}`, {
+      const request = async () => this.fetcher(`https://api.github.com${path}`, {
         ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
         headers: {
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-          Authorization: `Bearer ${this.token}`,
+          Authorization: `Bearer ${await this.waitFor(this.tokens.token(), controller.signal)}`,
           Accept: 'application/vnd.github+json',
           'X-GitHub-Api-Version': '2026-03-10',
         },
@@ -368,7 +378,7 @@ export class MobileGithub {
       });
       let response = await request();
       if (response.status === 401 && this.onRejected && !controller.signal.aborted) {
-        const valid = await this.waitForSession(controller.signal);
+        const valid = await this.waitFor(this.checkSession(), controller.signal);
         if (valid === true && !controller.signal.aborted && (body === undefined || path === '/graphql')) {
           response = await request();
         }

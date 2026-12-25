@@ -22,6 +22,7 @@ import {
 } from './deviceFlow';
 import { ReconnectRequired, restoreSession } from './sessionStore';
 import { sessionStore } from './secureStorage';
+import { createTokenKeeper, type TokenKeeper, type TokenSource } from './tokenKeeper';
 
 const clientId = process.env.EXPO_PUBLIC_GITHUB_CLIENT_ID ?? '';
 
@@ -41,6 +42,8 @@ type Auth = {
   retryLoad: () => void;
   rejectSession: (session: Session) => void;
   state: AuthState;
+  /** Where signed-in requests get their token. `null` unless signed in. */
+  tokens: TokenSource | null;
   /** Starts a sign-in: asks GitHub for a code and waits for approval. */
   signIn: () => void;
   /** Copies the code, opens GitHub's device page, and moves to the waiting screen. */
@@ -59,12 +62,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const stateRef = useRef(state);
   stateRef.current = state;
 
+  // A ref, not a memo: rebuilding the keeper mid-session would bring back a refresh token GitHub has already used up.
+  const held = useRef<{ session: Session; keeper: TokenKeeper } | null>(null);
+  const session = state.phase === 'signedIn' ? state.session : null;
+  if (session && held.current?.session !== session) {
+    held.current = {
+      session,
+      keeper: createTokenKeeper(session, {
+        clientId,
+        fetch,
+        now: Date.now,
+        requestTimeoutMs: REQUEST_TIMEOUT_MS,
+        saveRenewed: sessionStore.saveRenewed,
+      }),
+    };
+  }
+  const tokens = session ? (held.current?.keeper ?? null) : null;
+
   const loading = state.phase === 'loading';
   const retryLoad = useCallback(() => dispatch({ type: 'retryLoad' }), []);
   const rejectSession = useCallback((session: Session) => {
     if (stateRef.current.phase !== 'signedIn' || stateRef.current.session !== session) return;
     dispatch({ type: 'rejectedSession', session });
-    void sessionStore.reject(session).catch(() => {
+    void sessionStore.reject(held.current?.keeper.session() ?? session).catch(() => {
       // Keep reconnect visible. An inaccessible keychain must never clear a later sign-in.
     });
   }, []);
@@ -127,8 +147,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ state, signIn, copyCodeAndOpenGitHub, cancel, signOut, rejectSession, retryLoad }),
-    [state, signIn, copyCodeAndOpenGitHub, cancel, signOut, rejectSession, retryLoad],
+    () => ({ state, tokens, signIn, copyCodeAndOpenGitHub, cancel, signOut, rejectSession, retryLoad }),
+    [state, tokens, signIn, copyCodeAndOpenGitHub, cancel, signOut, rejectSession, retryLoad],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

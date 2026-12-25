@@ -236,7 +236,11 @@ describe('pollForToken', () => {
   });
 
   it.each<[Reply, unknown]>([
-    [{ access_token: 'gho_abc', token_type: 'bearer', scope: 'repo' }, { kind: 'approved', token: 'gho_abc' }],
+    [{ access_token: 'gho_abc', token_type: 'bearer', scope: 'repo' }, { kind: 'approved', grant: { token: 'gho_abc' } }],
+    [
+      { access_token: 'gho_abc', refresh_token: 'ghr_abc', expires_in: 28_800, refresh_token_expires_in: 15_897_600 },
+      { kind: 'approved', grant: { token: 'gho_abc', refresh: { token: 'ghr_abc', expiresAt: 1_000_000 + 28_800_000 } } },
+    ],
     [{ error: 'authorization_pending' }, { kind: 'pending' }],
     [{ error: 'slow_down', interval: 10 }, { kind: 'slowDown', intervalSeconds: 10 }],
     [{ error: 'slow_down' }, { kind: 'slowDown', intervalSeconds: null }],
@@ -306,6 +310,16 @@ describe('runDeviceFlow', () => {
       { type: 'approved', session: { token: 'gho_abc', login: 'octocat', name: 'Mona Lisa', signedInAt: 1_000_000 + 15_000 } },
     ]);
     expect(sleeps).toEqual([5000, 5000, 5000]);
+  });
+
+  it('saves the refresh token GitHub sends with an expiring token', async () => {
+    const expiring = { access_token: 'gho_abc', refresh_token: 'ghr_abc', expires_in: 28_800 };
+    const { deps, saved } = makeDeps([codeReply, expiring, profileReply]);
+    await runDeviceFlow(deps, () => {}, live());
+    expect(saved).toEqual([{
+      token: 'gho_abc', login: 'octocat', name: 'Mona Lisa', signedInAt: 1_005_000,
+      refresh: { token: 'ghr_abc', expiresAt: 1_005_000 + 28_800_000 },
+    }]);
   });
 
   it('waits longer after slow_down, using the interval GitHub sends or adding 5 seconds', async () => {

@@ -61,4 +61,4 @@ Docs: https://docs.expo.dev/eas/index.md
 
 ## GitHub sign-in
 
-The device-flow sign-in lives in `src/auth/`; setting up the GitHub OAuth app and the client ID is in `docs/mobile-sign-in.md`. Read the token through `useAuth()` (`state.session.token`); never store it anywhere but SecureStore (`src/auth/sessionStore.ts`).
+The device-flow sign-in lives in `src/auth/`; setting up the GitHub OAuth app and the client ID is in `docs/mobile-sign-in.md`. Get the token for each request from `useAuth()` (`tokens.token()`), which renews it; `state.session.token` goes stale after eight hours. Never store it anywhere but SecureStore (`src/auth/sessionStore.ts`).

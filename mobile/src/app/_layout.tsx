@@ -10,7 +10,7 @@ import { ownsSignInDestination } from '../links/resume';
 import { BrowseProvider } from '../maps/BrowseProvider';
 
 function Navigation() {
-  const { state, rejectSession } = useAuth();
+  const { state, tokens, rejectSession } = useAuth();
   const signedIn = state.phase === 'signedIn';
   const path = usePathname();
   const params = useGlobalSearchParams();
@@ -79,8 +79,8 @@ function Navigation() {
       <Stack.Screen name="open/[kind]/[id]" />
     </Stack>
   );
-  return signedIn ? (
-    <BrowseProvider key={state.session.login} session={state.session} rejectSession={rejectSession}>
+  return signedIn && tokens ? (
+    <BrowseProvider key={state.session.login} session={state.session} tokens={tokens} rejectSession={rejectSession}>
       <DesktopProvider>
         {stack}
         <DesktopToast />

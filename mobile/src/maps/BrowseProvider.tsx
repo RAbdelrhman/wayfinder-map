@@ -10,6 +10,7 @@ import {
 import type { ReactNode } from 'react';
 
 import type { Session } from '../auth/deviceFlow';
+import type { TokenSource } from '../auth/tokenKeeper';
 import { GithubError, MobileGithub } from './github';
 import {
   readFollows,
@@ -30,15 +31,17 @@ type Browse = {
 const Context = createContext<Browse | null>(null);
 export function BrowseProvider({
   session,
+  tokens,
   children,
   rejectSession,
 }: {
   session: Session;
+  tokens: TokenSource;
   children: ReactNode;
   rejectSession: (session: Session) => void;
 }) {
   const [followRevision, setFollowRevision] = useState(0);
-  const api = useMemo(() => new MobileGithub(session.token, fetch, () => rejectSession(session)), [session, rejectSession]);
+  const api = useMemo(() => new MobileGithub(tokens, fetch, () => rejectSession(session)), [session, tokens, rejectSession]);
   const setFollow = useCallback(
     async (ref: MapRef, follow: boolean) => {
       await updateFollow(

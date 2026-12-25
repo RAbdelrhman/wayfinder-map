@@ -42,11 +42,38 @@ If a map lives in an organization that restricts OAuth apps, an owner has to app
 
 ## Where the token lives
 
-`expo-secure-store` writes one JSON value under the key `wayfinder.github.session`: the token, the GitHub login and name (for Settings and the sign-out notice), and when you signed in. Keychain on iOS (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so a backup restored onto another phone doesn't carry it); Keystore-backed encrypted preferences on Android. The token is never written to AsyncStorage, logs or a URL. On launch the app reads the session back and skips sign-in when it finds one; a missing entry opens the welcome screen. If the phone cannot read a saved entry, Wayfinder retries twice. Unlock the phone and choose **Try again** to retry without discarding it.
+`expo-secure-store` writes one JSON value under the key `wayfinder.github.session`: the token, its refresh token and expiry, the GitHub login and name (for Settings and the sign-out notice), and when you signed in. Keychain on iOS (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so a backup restored onto another phone doesn't carry it); Keystore-backed encrypted preferences on Android. The token is never written to AsyncStorage, logs or a URL. On launch the app reads the session back and skips sign-in when it finds one; a missing entry opens the welcome screen. If the phone cannot read a saved entry, Wayfinder retries twice. Unlock the phone and choose **Try again** to retry without discarding it.
+
+## Staying signed in
+
+The Wayfinder Map Mobile OAuth app has **Token expiration** turned on, so GitHub
+expires each access token after eight hours and sends a
+[refresh token](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#refreshing-an-access-token-with-a-refresh-token)
+with it. `mobile/src/auth/tokenKeeper.ts` trades that for a new pair when the
+access token has under five minutes left, or after GitHub refuses it. Renewing a
+device-flow token needs no client secret. A refresh token lasts six months
+without use.
+
+- A refresh token works once. All requests share one renewal, and the new pair is
+  written to secure storage before any request uses it.
+- If secure storage is locked, the new token works from memory and the next
+  request saves it again.
+- A dropped connection, a 5xx or a rate limit during a renewal leaves the sign-in
+  in place. Only an error answer from GitHub, such as `bad_refresh_token`, counts
+  as a refusal.
+- A renewal that finishes after a sign-out or a new sign-in is not stored.
+- If the phone loses GitHub's answer to a renewal, the old refresh token is already
+  used up and the next renewal is refused. That needs a new sign-in.
+- Sign-ins made with 1.6.3 or earlier did not save a refresh token. They need one
+  more sign-in after updating.
+
+If token expiration is turned off, GitHub sends no refresh token and the app keeps
+the access token as it is.
 
 ## Reconnecting after an authorization error
 
-A GitHub 401 triggers a separate profile check. Only a second 401 on the profile
+A GitHub 401 triggers a separate profile check. A second 401 on the profile makes
+the app try a renewal, and only a refused renewal, or having no refresh token,
 marks that session as rejected. Wayfinder replaces the rejected token with a
 reconnect marker containing the account login. A network failure, rate limit,
 or unavailable secure store leaves the saved sign-in in place.
@@ -64,7 +91,8 @@ Avatar on Maps → **Settings** → **Sign out** → the alert "Sign out? Wayfin
 
 - `mobile/src/auth/deviceFlow.ts`: the state machine (`authReducer`) and the polling loop (`runDeviceFlow`), with fetch, clock and sleep injected.
 - `mobile/src/auth/sessionStore.ts` and `secureStorage.ts`: the session's key and shape, and the SecureStore adapter.
-- `mobile/src/auth/AuthProvider.tsx`: React wiring (`useAuth()` gives `state`, `signIn`, `cancel`, `signOut`). Later screens read the token from `state.session.token` when `state.phase` is `signedIn`.
+- `mobile/src/auth/tokenKeeper.ts`: renews the token and hands out the current one.
+- `mobile/src/auth/AuthProvider.tsx`: React wiring (`useAuth()` gives `state`, `tokens`, `signIn`, `cancel`, `signOut`). Requests ask `tokens.token()` each time; `state.session.token` is the token from sign-in or launch and goes stale.
 - `mobile/src/auth/SignInScreen.tsx`: the S-A screens; `SettingsScreen.tsx` contains account settings.
 - `mobile/src/app/_layout.tsx`: Expo Router authentication guards and the signed-in browse provider. Routes in `mobile/src/app/` open the native screens in `mobile/src/maps/`, including `MapsScreen.tsx`, `MapScreen.tsx` and `TicketScreen.tsx`.
 - Tests: `bun run test` in `mobile/`.

@@ -28,7 +28,14 @@ export type Session = {
   /** The profile name, which GitHub lets people leave empty. */
   name: string | null;
   signedInAt: number;
+  /** Replaces the token when it expires. Absent when GitHub issued a token that doesn't expire. */
+  refresh?: Refresh;
 };
+
+/** GitHub accepts a refresh token once and answers with a new pair. `expiresAt` is when the access token lapses. */
+export type Refresh = { token: string; expiresAt: number };
+
+export type TokenGrant = { token: string; refresh?: Refresh };
 
 /** Why sign-in stopped: the code lapsed, the user said no, GitHub refused, the network failed, or the session could not be saved. */
 export type FailureReason = 'expired' | 'denied' | 'rejected' | 'network' | 'storage';
@@ -121,6 +128,8 @@ export type FlowDeps = {
   saveSession: (session: Session) => Promise<void>;
 };
 
+export type HttpDeps = Pick<FlowDeps, 'fetch' | 'requestTimeoutMs'>;
+
 function form(fields: Record<string, string>): string {
   return Object.entries(fields)
     .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
@@ -132,7 +141,7 @@ function form(fields: Record<string, string>): string {
  * unreadable reply or a 5xx, so callers treat all of them as "couldn't reach GitHub", not as a refusal.
  */
 async function send(
-  deps: FlowDeps,
+  deps: HttpDeps,
   url: string,
   init: { method: string; headers: Record<string, string>; body?: string },
   signal: AbortSignal,
@@ -162,7 +171,7 @@ async function send(
   }
 }
 
-const formPost = (deps: FlowDeps, url: string, fields: Record<string, string>, signal: AbortSignal) =>
+const formPost = (deps: HttpDeps, url: string, fields: Record<string, string>, signal: AbortSignal) =>
   send(
     deps,
     url,
@@ -207,12 +216,48 @@ export async function requestDeviceCode(deps: FlowDeps, signal: AbortSignal): Pr
 }
 
 export type PollResult =
-  | { kind: 'approved'; token: string }
+  | { kind: 'approved'; grant: TokenGrant }
   | { kind: 'pending' }
   | { kind: 'slowDown'; intervalSeconds: number | null }
   | { kind: 'failed'; reason: FailureReason }
   // A dropped connection, a timeout, a 5xx or an unreadable reply: ask again on the next tick.
   | { kind: 'retry' };
+
+function readGrant(body: Record<string, unknown>, now: number): TokenGrant | null {
+  const { access_token, refresh_token, expires_in } = body;
+  if (typeof access_token !== 'string' || !access_token) return null;
+  if (typeof refresh_token !== 'string' || !refresh_token || typeof expires_in !== 'number') return { token: access_token };
+  return { token: access_token, refresh: { token: refresh_token, expiresAt: now + expires_in * 1000 } };
+}
+
+export type RefreshResult =
+  | { kind: 'renewed'; grant: TokenGrant }
+  // GitHub answered and won't renew: the refresh token was used, revoked, or left idle for six months.
+  | { kind: 'refused' }
+  // No usable answer, so nothing is known about the refresh token.
+  | { kind: 'unavailable' };
+
+/** Trades a refresh token for a new pair. The device flow needs no client secret here. */
+export async function refreshAccessToken(
+  deps: HttpDeps & Pick<FlowDeps, 'clientId' | 'now'>,
+  refreshToken: string,
+): Promise<RefreshResult> {
+  let body: Record<string, unknown>;
+  try {
+    body = await formPost(
+      deps,
+      ACCESS_TOKEN_URL,
+      { client_id: deps.clientId, grant_type: 'refresh_token', refresh_token: refreshToken },
+      // No caller can cancel this: GitHub may already have replaced the pair, and dropping the answer would lose it.
+      new AbortController().signal,
+    );
+  } catch {
+    return { kind: 'unavailable' };
+  }
+  const grant = readGrant(body, deps.now());
+  if (grant) return { kind: 'renewed', grant };
+  return typeof body.error === 'string' && body.error !== 'slow_down' ? { kind: 'refused' } : { kind: 'unavailable' };
+}
 
 export async function pollForToken(deps: FlowDeps, grant: DeviceGrant, signal: AbortSignal): Promise<PollResult> {
   let body: Record<string, unknown>;
@@ -226,9 +271,8 @@ export async function pollForToken(deps: FlowDeps, grant: DeviceGrant, signal: A
   } catch {
     return { kind: 'retry' };
   }
-  if (typeof body.access_token === 'string' && body.access_token) {
-    return { kind: 'approved', token: body.access_token };
-  }
+  const issued = readGrant(body, deps.now());
+  if (issued) return { kind: 'approved', grant: issued };
   switch (body.error) {
     case 'authorization_pending':
       return { kind: 'pending' };
@@ -294,10 +338,10 @@ export async function runDeviceFlow(
     if (signal.aborted) return;
     switch (result.kind) {
       case 'approved': {
-        const profile = await fetchProfile(deps, result.token, signal);
+        const profile = await fetchProfile(deps, result.grant.token, signal);
         if (signal.aborted) return;
         if (!profile) return emit({ type: 'failed', reason: 'network' });
-        const session: Session = { token: result.token, ...profile, signedInAt: deps.now() };
+        const session: Session = { ...result.grant, ...profile, signedInAt: deps.now() };
         try {
           await deps.saveSession(session);
         } catch {
