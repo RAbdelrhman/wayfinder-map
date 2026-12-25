@@ -95,6 +95,12 @@ async function freeBranch(root: string, branch: string): Promise<string> {
   }
 }
 
+/** The worktree a thread started now would get, or null when the checkout is on no branch. Only reads git. */
+export async function nextWorktree(root: string, branch: string): Promise<PreparedWorktree | null> {
+  const baseBranch = await git(root, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => 'HEAD');
+  return baseBranch === 'HEAD' ? null : { branch: await freeBranch(root, branch), baseBranch };
+}
+
 export type HandOffRung = 'thread' | 'app' | 'clipboard';
 
 export interface HandOffResult {
@@ -381,6 +387,11 @@ export class T3HandOff {
     return api.thread(threadId);
   }
 
+  /** The worktree `startThread` would prepare right now, without preparing it. Null when T3 Code is not running. */
+  async previewWorktree(runtime: T3Runtime, workspaceRoot: string, branch: string): Promise<PreparedWorktree | null> {
+    return runtime.origin === null || runtime.pid === null ? null : nextWorktree(workspaceRoot, branch);
+  }
+
   steps(runtime: T3Runtime): HandOffSteps {
     return {
       startThread: async (input) => {
@@ -413,9 +424,9 @@ export class T3HandOff {
           }
 
           let worktree: (PreparedWorktree & { path: string }) | null = null;
-          const baseBranch = await git(input.workspaceRoot, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => 'HEAD');
-          if (baseBranch !== 'HEAD') {
-            const branch = await freeBranch(input.workspaceRoot, input.branch);
+          const next = await nextWorktree(input.workspaceRoot, input.branch);
+          if (next !== null) {
+            const { branch, baseBranch } = next;
             const path = worktreePathFor(dirname(runtime.stateDir), input.workspaceRoot, branch);
             await git(input.workspaceRoot, ['worktree', 'add', '-b', branch, path, baseBranch]);
             worktree = { branch, baseBranch, path };

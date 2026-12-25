@@ -527,3 +527,78 @@ describe('a canvas destination on an archived map (d)', () => {
     expect(app.querySelector('#map-archive-head')?.textContent).toContain('Archived');
   });
 });
+
+describe('the prompt preview', () => {
+  function fixture() {
+    const window = new Window();
+    const inspector = window.document.createElement('div');
+    window.document.body.append(inspector);
+    const replies: Array<(body: unknown, ok?: boolean) => void> = [];
+    const fetch = vi.fn((_url: string, _init: { body: string }) => new Promise((settle) => {
+      replies.push((body, ok = true) => settle({ ok, json: async () => body }));
+    }));
+    const context: Record<string, unknown> = {
+      els: { inspector }, document: window.document, HTMLDetailsElement: window.HTMLDetailsElement, escapeHtml, fetch,
+      selected: 11, promptOpenFor: null, promptPreview: null, promptRequest: 0,
+      repoName: () => 'Owner/repo', currentMap: () => ({ number: 5 }), ticketHandOff: () => undefined, isLiveHandOff: () => true,
+      selectedTicket: () => ({ number: context['selected'] }), launchSlotHtml: () => '',
+      scopedApiPath: (repo: string, action: string) => `/api/repos/${repo}/${action}`,
+    };
+    bindings(context, ['promptKey', 'promptSectionHtml', 'showPrompt', 'loadPromptPreview', 'refreshLaunch'], ['els.inspector:toggle']);
+    const draw = (): void => {
+      setTrustedHtml(inspector as unknown as HTMLElement, `<div id="launch-slot"></div>${(context['promptSectionHtml'] as (ticket: number) => string)(context['selected'] as number)}`);
+    };
+    const section = () => inspector.querySelector('details')!;
+    const toggle = (open: boolean): void => {
+      // happy-dom fires `toggle` itself, as a browser does.
+      section().open = open;
+    };
+    const settle = () => new Promise((resolve) => { setTimeout(resolve, 0); });
+    draw();
+    return { context, fetch, replies, draw, section, toggle, settle, text: () => inspector.querySelector('#prompt-preview')?.textContent };
+  }
+
+  it('asks for a preview only once opened, and shows it through redraws', async () => {
+    const app = fixture();
+    expect(app.fetch).not.toHaveBeenCalled();
+    app.toggle(true);
+    expect(app.fetch.mock.calls[0]?.[0]).toBe('/api/repos/Owner/repo/hand-off');
+    expect(JSON.parse(app.fetch.mock.calls[0]?.[1].body ?? '')).toEqual({ map: 5, ticket: 11, preview: true, copyOnly: true });
+    app.replies[0]?.({ prompt: 'Do <b>this</b>' });
+    await app.settle();
+    expect(app.text()).toBe('Do <b>this</b>');
+    app.draw();
+    expect(app.section().open).toBe(true);
+    expect(app.text()).toBe('Do <b>this</b>');
+  });
+
+  it('reloads when the clone changes and ignores the older answer', async () => {
+    const app = fixture();
+    app.toggle(true);
+    const asked = app.fetch.mock.calls.length;
+    (app.context['refreshLaunch'] as () => void)();
+    expect(app.fetch).toHaveBeenCalledTimes(asked + 1);
+    app.replies.at(-1)?.({ prompt: 'new' });
+    await app.settle();
+    for (const reply of app.replies.slice(0, -1)) reply({ prompt: 'old' });
+    await app.settle();
+    expect(app.text()).toBe('new');
+  });
+
+  it('never shows one ticket\'s prompt on another, and says when a prompt cannot load', async () => {
+    const app = fixture();
+    app.toggle(true);
+    app.context['selected'] = 12;
+    app.draw();
+    for (const reply of app.replies) reply({ prompt: 'for 11' });
+    await app.settle();
+    expect(app.section().open).toBe(false);
+    expect(app.text()).toBe('…');
+
+    const before = app.replies.length;
+    app.toggle(true);
+    for (const reply of app.replies.slice(before)) reply({ error: 'No such ticket.' }, false);
+    await app.settle();
+    expect(app.text()).toBe('Could not load the prompt. No such ticket.');
+  });
+});

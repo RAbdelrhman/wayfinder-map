@@ -137,9 +137,17 @@ function issueItem(
   };
 }
 
+/** A decision or prototype the user can act on now. A ticket someone else claimed waits on them instead. */
+function waitsOnUser(ticket: Ticket, login: string | null): boolean {
+  if (!ticket.open || (ticket.type !== 'grilling' && ticket.type !== 'prototype')) return false;
+  if (ticket.state === 'frontier') return true;
+  return ticket.state === 'claimed' && (login === null || ticket.assignee === null || ticket.assignee.toLowerCase() === login.toLowerCase());
+}
+
 export function buildHomeWorkItems(
   handOffs: readonly HandOffStatusDto[],
   snapshots: readonly MapSnapshot[],
+  login: string | null = null,
 ): HomeWorkItem[] {
   const snapshotByRepo = new Map(snapshots.map((snapshot) => [snapshot.repo.toLocaleLowerCase(), snapshot]));
   const items: HomeWorkItem[] = [];
@@ -189,9 +197,10 @@ export function buildHomeWorkItems(
 
   for (const snapshot of snapshots) {
     for (const map of snapshot.maps) {
+      if (!map.open || map.settled !== null) continue;
       for (const ticket of map.tickets) {
         const key = `${snapshot.repo.toLocaleLowerCase()}:${map.number}:${ticket.number}`;
-        if (!ticket.open || (ticket.type !== 'grilling' && ticket.type !== 'prototype') || handedOffTickets.has(key)) continue;
+        if (!waitsOnUser(ticket, login) || handedOffTickets.has(key)) continue;
         items.push(issueItem(snapshot.repo, map, ticket, 'ticket', 'needs-you', snapshot.fetchedAt));
       }
     }

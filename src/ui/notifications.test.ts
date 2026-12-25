@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { MapEvent, WatchedPullRequest } from '../mapWatch.js';
 import type { HandOffStatusDto } from '../handOffTracking.js';
 import type { Prototype, WayfinderMap } from '../types.js';
-import { changedPrototypeNotifications, handOffTransitionNotifications, NotificationInbox, mapEventNotification, notificationHref } from './notifications.js';
+import { changedPrototypeNotifications, handOffTransitionNotifications, NotificationInbox, NOTIFICATIONS_KEY, mapEventNotification, notificationHref } from './notifications.js';
+import type { InboxNotification } from './notifications.js';
 
 function ciEvent(pullRequestChanges: Partial<WatchedPullRequest> = {}): Extract<MapEvent, { type: 'ci-changed' }> {
   return {
@@ -148,5 +149,61 @@ describe('hand-off status notifications', () => {
     const interrupted = handOff({ status: 'interrupted', updatedAt: new Date(now).toISOString() });
     expect(handOffTransitionNotifications([handOff()], [interrupted], now).map(({ kind }) => kind)).toEqual(['handOffError']);
     expect(handOffTransitionNotifications([interrupted], [handOff({ status: 'failed', updatedAt: new Date(now).toISOString() })], now)).toEqual([]);
+  });
+});
+
+describe('a full inbox', () => {
+  /** `index` counts minutes, so a higher one is newer. */
+  function alert(index: number, changes: Partial<InboxNotification> = {}): InboxNotification {
+    return {
+      id: `alert-${String(index)}`, kind: 'threadWaiting', repo: 'octo/repo', mapNumber: 5, mapTitle: 'Roadmap', ticketNumber: index + 1, ticketTitle: 'Ticket',
+      createdAt: new Date(Date.parse('2026-09-29T12:00:00.000Z') + index * 60_000).toISOString(), read: false, ...changes,
+    };
+  }
+
+  function storageWith(items: InboxNotification[]) {
+    const saved = new Map([[NOTIFICATIONS_KEY, JSON.stringify([...items].reverse())]]);
+    return {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => { saved.set(key, value); },
+      ids: () => (JSON.parse(saved.get(NOTIFICATIONS_KEY) ?? '[]') as InboxNotification[]).map((item) => item.id),
+    };
+  }
+
+  it('drops resolved alerts, then ready-to-start notices, before any alert that still needs the user', () => {
+    const items = Array.from({ length: 100 }, (_, index) => alert(index));
+    items[50] = alert(50, { read: true });
+    items[70] = alert(70, { kind: 'unblocked' });
+    items[80] = alert(80, { kind: 'unblocked', read: true });
+    items[90] = alert(90, { resolved: true });
+    const storage = storageWith(items);
+    const inbox = new NotificationInbox(storage);
+
+    for (const [index, dropped] of [[100, 90], [101, 80], [102, 70], [103, 50], [104, 0]] as const) {
+      expect(storage.ids()).toContain(`alert-${String(dropped)}`);
+      expect(inbox.push(alert(index))).toBe(true);
+      expect(storage.ids()).not.toContain(`alert-${String(dropped)}`);
+      expect(storage.ids()).toHaveLength(100);
+    }
+  });
+
+  it('does not report a ready-to-start notice as added when only alerts that need the user fit', () => {
+    const storage = storageWith(Array.from({ length: 100 }, (_, index) => alert(index)));
+    expect(new NotificationInbox(storage).push(alert(100, { kind: 'unblocked' }))).toBe(false);
+    expect(storage.ids()).toContain('alert-0');
+  });
+
+  it('does not bring back an alert another tab resolved and dropped', () => {
+    const storage = storageWith(Array.from({ length: 100 }, (_, index) => alert(index)));
+    const stale = new NotificationInbox(storage);
+    const other = new NotificationInbox(storage);
+    other.reconcileEvent({ ...ciEvent(), type: 'ticket-closed', ticket: { number: 41, title: 'Ticket' }, at: '2026-09-30T12:00:00.000Z' } as MapEvent);
+    other.push(alert(100));
+    expect(storage.ids()).not.toContain('alert-40');
+
+    stale.markRead('alert-10');
+    expect(storage.ids()).not.toContain('alert-40');
+    expect(storage.ids()).toContain('alert-0');
+    expect(storage.ids()).toContain('alert-100');
   });
 });

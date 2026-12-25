@@ -124,7 +124,7 @@ export const PAGE_CSP =
 
 export type ServerT3 =
   Pick<T3HandOff, 'models' | 'steps' | 'projects'> &
-  Partial<Pick<T3HandOff, 'focus' | 'sendToThread' | 'linkedThread' | 'readPhoneThread'>> &
+  Partial<Pick<T3HandOff, 'focus' | 'sendToThread' | 'linkedThread' | 'readPhoneThread' | 'previewWorktree'>> &
   Partial<Pick<T3HandOff, 'readHandOffSnapshot' | 'subscribeShell'>> & {
     close?: () => void;
     /** Finds the running T3 Code. Tests pass a fixed one so they never read this machine's T3 Code. */
@@ -1903,6 +1903,7 @@ export async function startServer({
         const body = (await readBody(request)) as {
           map?: number;
           ticket?: number;
+          preview?: boolean;
           copyOnly?: boolean;
           model?: unknown;
           tier?: unknown;
@@ -1941,6 +1942,16 @@ export async function startServer({
           return;
         }
 
+        if (body.preview === true) {
+          // A start names the worktree it prepares. Without one, or when only copying is possible, the plain prompt goes out.
+          const startable = ticket.state !== 'done' && ticket.state !== 'blocked';
+          const workspaceRoot = startable ? await clones.resolve(requestedRepo) : null;
+          const worktree = workspaceRoot === null ? null : await t3.previewWorktree?.(await detect(), workspaceRoot, ticketBranch(ticket));
+          json(response, 200, {
+            prompt: buildPrompt({ repo: requestedRepo, map, ticket, template: map ? template : undefined, ...(worktree ? { worktree } : {}) }),
+          });
+          return;
+        }
         const prompt = buildPrompt({ repo: requestedRepo, map, ticket, template: map ? template : undefined });
         if (body.copyOnly === true) {
           json(response, 200, { prompt, ...(await copyOnly(prompt)) });

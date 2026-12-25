@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -130,6 +133,27 @@ describe('worktreePathFor', () => {
       join('home', '.t3', 'worktrees', 'wayfinder-map', 'wayfinder-12-do-it'),
     );
   });
+});
+
+describe('previewWorktree', () => {
+  it('names the branch a start would prepare without making it, and nothing when T3 Code is not running', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'wayfinder-preview-'));
+    const git = (...args: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root, encoding: 'utf8' });
+    try {
+      git('init', '-q', '-b', 'trunk');
+      git('commit', '-q', '--allow-empty', '-m', 'first');
+      git('branch', 'wayfinder/1-thing');
+      const before = git('for-each-ref') + git('worktree', 'list');
+      const t3 = new T3HandOff();
+
+      await expect(t3.previewWorktree(runtime, root, 'wayfinder/1-thing')).resolves.toEqual({ branch: 'wayfinder/1-thing-2', baseBranch: 'trunk' });
+      await expect(t3.previewWorktree({ ...runtime, pid: null }, root, 'wayfinder/1-thing')).resolves.toBeNull();
+      expect(git('for-each-ref') + git('worktree', 'list')).toBe(before);
+      expect(t3Mocks.apiCreated).not.toHaveBeenCalled();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe('T3HandOff connection', () => {

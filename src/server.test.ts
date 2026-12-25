@@ -1379,6 +1379,46 @@ describe('local clone for a hand-off', () => {
     }
   });
 
+  it('previews the prompt a start would send without starting, copying or recording anything', async () => {
+    const startThread = vi.fn(async () => ({ threadId: 'thread', prompt: 'prompt' }));
+    const openApp = vi.fn(async () => undefined);
+    const copy = vi.fn(async () => undefined);
+    const previewWorktree = vi.fn(async (_runtime: unknown, _root: string, branch: string) => ({ branch: `${branch}-2`, baseBranch: 'trunk' }));
+    const handOffStore = new HandOffStore({ filePath: null });
+    const blocked = { ...sampleMap.tickets[0]!, number: 12, state: 'blocked' as const, openBlockers: [11] };
+    const running = await serve({
+      t3: { ...t3, previewWorktree, steps: () => ({ startThread, openApp, copy }) },
+      workspaces: resolver({ '/clone': '/clone' }, ['/clone']),
+      handOffStore,
+      fetcher: async () => ({ maps: [{ ...sampleMap, tickets: [...sampleMap.tickets, blocked] }], warnings: [] }),
+    });
+    const preview = async (ticket: number): Promise<Record<string, unknown>> => {
+      const response = await fetch(`${running.url}/api/repos/octo/one/hand-off`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: running.url },
+        body: JSON.stringify({ map: 5, ticket, preview: true, copyOnly: true }),
+      });
+      expect(response.status).toBe(200);
+      return await response.json() as Record<string, unknown>;
+    };
+
+    try {
+      const body = await preview(11);
+      expect(Object.keys(body)).toEqual(['prompt']);
+      expect(body['prompt']).toContain('#11 Retire API agents');
+      expect(body['prompt']).toContain('wayfinder/11-retire-api-agents-2');
+      expect(previewWorktree).toHaveBeenCalledWith(expect.anything(), '/clone', 'wayfinder/11-retire-api-agents');
+
+      // A blocked ticket can only be copied, which sends the prompt without a prepared worktree.
+      expect((await preview(12))['prompt']).not.toContain('-2');
+      expect(previewWorktree).toHaveBeenCalledTimes(1);
+      for (const step of [startThread, openApp, copy]) expect(step).not.toHaveBeenCalled();
+      await expect(handOffStore.list()).resolves.toEqual([]);
+    } finally {
+      await closeServer(running.server);
+    }
+  });
+
   it('starts the thread in the verified clone rather than the launch directory', async () => {
     const startThread = vi.fn(async () => ({ threadId: 'thread', prompt: 'prompt' }));
     const running = await serve({

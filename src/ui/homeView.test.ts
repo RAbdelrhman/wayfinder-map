@@ -104,6 +104,22 @@ describe('Home in-flight lanes', () => {
     ]);
   });
 
+  it('lists only decisions and prototypes the user can act on now, on active maps', () => {
+    const ticket = map.tickets[1]!;
+    const tickets = [
+      ticket,
+      { ...ticket, number: 3, title: 'Blocked decision', state: 'blocked' as const, blockedBy: [2], openBlockers: [2] },
+      { ...ticket, number: 4, title: 'Blocked prototype', type: 'prototype' as const, state: 'blocked' as const, blockedBy: [2], openBlockers: [2] },
+      { ...ticket, number: 5, title: 'Mine', state: 'claimed' as const, assignee: 'OctoCat' },
+      { ...ticket, number: 6, title: 'Someone else has it', state: 'claimed' as const, assignee: 'hubot' },
+    ];
+    const archived = { ...map, number: 36, tickets, settled: { reason: 'manual' as const, since: '2026-09-19T00:00:00.000Z' } };
+    const closed = { ...map, number: 37, open: false, tickets };
+    const items = buildHomeWorkItems([], [{ ...snapshot, maps: [{ ...map, tickets }, archived, closed] }], 'octocat');
+
+    expect(items.map((item) => item.id)).toEqual(['ticket:octo/wayfinder:35:2', 'ticket:octo/wayfinder:35:5']);
+  });
+
   it('drops a hand-off from Needs you once its ticket closes', () => {
     expect(buildHomeWorkItems([handOff({ status: 'ready', ticketClosed: true })], []).filter((item) => item.kind === 'handoff')).toEqual([]);
   });
