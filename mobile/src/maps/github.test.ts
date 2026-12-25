@@ -454,6 +454,108 @@ describe('mobile GitHub maps', () => {
     expect(result.comments).toHaveLength(101);
     expect(result.comments[100]?.body).toBe('Last');
   });
+  const deps = (total: number, open = total) => ({
+    issue_dependencies_summary: { blocked_by: open, total_blocked_by: total, blocking: 0, total_blocking: 0 },
+  });
+  const paths = (fetcher: { mock: { calls: unknown[][] } }) =>
+    fetcher.mock.calls.map(([input]) => new URL(String(input)).pathname.replace('/repos/me/project/issues/', ''));
+
+  it.each([
+    { payload: 'without summaries', summaries: false, requests: 92 },
+    { payload: 'with summaries', summaries: true, requests: 12 },
+  ])('loads a 90-ticket map in $requests requests $payload', async ({ summaries, requests }) => {
+    // Every ninth ticket is blocked by the one before it; the first of those blockers is closed.
+    const blocked = (number: number) => number % 9 === 0;
+    const tickets = Array.from({ length: 90 }, (_, index) => {
+      const number = index + 2;
+      const state = number === 8 ? 'closed' : 'open';
+      return raw(number, { state, ...(summaries ? deps(blocked(number) ? 1 : 0, blocked(number) && number !== 9 ? 1 : 0) : {}) });
+    });
+    const { api, fetcher } = setup((path) => {
+      if (path.endsWith('/issues/1')) return raw(1, { labels: ['wayfinder:map'] });
+      if (path.endsWith('/sub_issues')) return tickets;
+      const number = Number(/\/issues\/(\d+)\/dependencies\/blocked_by$/.exec(path)?.[1]);
+      return blocked(number) ? [tickets[number - 3]] : [];
+    });
+    const result = await api.map({ repo: 'me/project', number: 1 });
+    expect(fetcher).toHaveBeenCalledTimes(requests);
+    // The same map either way, closed blocker included.
+    const byNumber = new Map(result.tickets.map((item) => [item.number, item]));
+    expect(byNumber.get(9)).toMatchObject({ blockedBy: [8], openBlockers: [], state: 'frontier' });
+    expect(byNumber.get(18)).toMatchObject({ blockedBy: [17], openBlockers: [17], state: 'blocked' });
+    expect(result.tickets.filter((item) => item.state === 'blocked')).toHaveLength(9);
+    expect(result.layers[9]).toBe(1);
+  });
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['a list', []],
+    ['empty', {}],
+    ['without a total', { blocked_by: 0 }],
+    ['without an open count', { total_blocked_by: 0 }],
+    ['text', { blocked_by: '0', total_blocked_by: '0' }],
+    ['closed blockers only', { blocked_by: 0, total_blocked_by: 1 }],
+  ])('still asks for blockers when the summary is %s', async (_, value) => {
+    const { api, fetcher } = setup((path) => {
+      if (path.endsWith('/issues/1')) return raw(1, { labels: ['wayfinder:map'] });
+      if (path.endsWith('/sub_issues'))
+        return [raw(2, value === undefined ? {} : { issue_dependencies_summary: value }), raw(3, deps(0))];
+      if (path.endsWith('/2/dependencies/blocked_by')) return [raw(3)];
+      return [];
+    });
+    const result = await api.map({ repo: 'me/project', number: 1 });
+    expect(result.tickets[0]).toMatchObject({ blockedBy: [3], state: 'blocked' });
+    expect(paths(fetcher)).toEqual(['1', '1/sub_issues', '2/dependencies/blocked_by']);
+  });
+  it('keeps the Blocked by line working when the summary says 0 but the endpoint is unavailable', async () => {
+    const { api } = setup((path) => {
+      if (path.endsWith('/issues/1')) return raw(1, { labels: ['wayfinder:map'] });
+      if (path.endsWith('/sub_issues')) return [raw(2, { body: 'Blocked by: #3', ...deps(0) }), raw(3, deps(0))];
+      if (path.endsWith('/issues/3')) return raw(3);
+      return new Response('', { status: 404 });
+    });
+    const result = await api.map({ repo: 'me/project', number: 1 });
+    expect(result.tickets[0]).toMatchObject({ blockedBy: [3], state: 'blocked' });
+    expect(result.warnings).toHaveLength(1);
+  });
+  it('shows a ticket’s blockers from the dependency reply instead of fetching each again', async () => {
+    const { api, fetcher } = setup((path) => {
+      if (path.endsWith('/issues/1')) return raw(1, deps(2, 1));
+      if (path.endsWith('/1/dependencies/blocked_by'))
+        return [raw(2, { title: 'First', body: 'Details', ...deps(1) }), raw(3, { state: 'closed', ...deps(0) })];
+      if (path.endsWith('/2/dependencies/blocked_by')) return [raw(4)];
+      return [];
+    });
+    const result = await api.ticket({ repo: 'me/project', number: 1 });
+    expect(result.needs).toMatchObject([
+      { number: 2, title: 'First', body: 'Details', blockedBy: [4], state: 'blocked' },
+      { number: 3, state: 'done' },
+    ]);
+    // Eight before: #2 and #3 again and #3's empty blocker list are no longer requested.
+    expect(paths(fetcher)).toEqual(['1', '1/dependencies/blocked_by', '2/dependencies/blocked_by', '1/dependencies/blocking', '1/comments']);
+  });
+  it('does not reuse a blocker from another repository, and still marks it unavailable', async () => {
+    const { api } = setup((path) => {
+      if (path.endsWith('/issues/1')) return raw(1);
+      if (path.endsWith('/1/dependencies/blocked_by'))
+        return [raw(7, { title: 'Elsewhere', html_url: 'https://github.com/other/repo/issues/7' })];
+      if (path.endsWith('/issues/7')) return new Response('', { status: 404 });
+      return [];
+    });
+    const result = await api.ticket({ repo: 'me/project', number: 1 });
+    expect(result.needs).toMatchObject([{ number: 7, title: 'Issue unavailable', open: true }]);
+  });
+  it('marks a Blocked by issue that is gone as unavailable', async () => {
+    const { api } = setup((path) => {
+      if (path.endsWith('/issues/1')) return raw(1, { body: 'Blocked by: #2, #3' });
+      if (path.endsWith('/issues/2')) return raw(2);
+      if (path.endsWith('/comments')) return [];
+      return new Response('', { status: 404 });
+    });
+    const result = await api.ticket({ repo: 'me/project', number: 1 });
+    expect(result.needs.map((item) => item.title)).toEqual(['Issue 2', 'Issue unavailable']);
+    expect(result.ticket.openBlockers).toEqual([2, 3]);
+  });
   it('reports expired credentials and malformed data instead of rendering fabricated maps', async () => {
     const unauthorized = setup(() => new Response('', { status: 401 }));
     await expect(unauthorized.api.maps('me')).rejects.toBeInstanceOf(

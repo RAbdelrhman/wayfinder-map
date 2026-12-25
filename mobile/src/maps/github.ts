@@ -62,7 +62,11 @@ type Issue = {
   pull_request: boolean;
   parent_issue_url: string;
   sub_issues_summary: { total: number; completed: number };
+  /** GitHub said outright that this issue has no blockers, open or closed. */
+  unblocked: boolean;
 };
+/** `issue` is there when the read that found the blocker returned it from this repository. */
+type Blocker = { number: number; open: boolean; issue?: Issue };
 export class GithubError extends Error {
   constructor(
     public readonly status: number,
@@ -140,7 +144,14 @@ function issue(value: unknown): Issue {
       total: Number(summary.total) || 0,
       completed: Number(summary.completed) || 0,
     },
+    unblocked: noBlockers(raw.issue_dependencies_summary),
   };
+}
+/** `blocked_by` counts open blockers only; the map also needs closed ones, so both must be exactly 0. */
+function noBlockers(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const counts = value as Record<string, unknown>;
+  return counts.total_blocked_by === 0 && counts.blocked_by === 0;
 }
 function summary(raw: Issue, repo: string): MapSummary {
   return {
@@ -592,7 +603,9 @@ export class MobileGithub {
     raw: Issue,
     warnings: string[],
     signal?: AbortSignal,
-  ): Promise<{ number: number; open: boolean }[]> {
+  ): Promise<Blocker[]> {
+    // A `Blocked by` line still asks, so an unavailable endpoint can fall back to it.
+    if (raw.unblocked && parseBlockedByLine(raw.body).length === 0) return [];
     try {
       const native = (
         await this.list(
@@ -601,7 +614,13 @@ export class MobileGithub {
         )
       )
         .map(issue)
-        .map((b) => ({ number: b.number, open: b.state === 'open' }));
+        .map((b): Blocker => ({
+          number: b.number,
+          open: b.state === 'open',
+          ...(repoOf(b.html_url)?.toLowerCase() === repo.toLowerCase()
+            ? { issue: b }
+            : {}),
+        }));
       return native;
     } catch (error) {
       if (
@@ -615,12 +634,10 @@ export class MobileGithub {
     }
     return pool(parseBlockedByLine(raw.body), async (number) => {
       try {
-        return {
-          number,
-          open:
-            issue(await this.get(`/repos/${repo}/issues/${number}`, signal))
-              .state === 'open',
-        };
+        const found = issue(
+          await this.get(`/repos/${repo}/issues/${number}`, signal),
+        );
+        return { number, open: found.state === 'open', issue: found };
       } catch (failure) {
         if (failure instanceof GithubError && failure.status === 404)
           return { number, open: true };
@@ -740,9 +757,11 @@ export class MobileGithub {
     const dependencies = await this.blockers(ref.repo, raw, warnings, signal);
     const needs = await pool(dependencies, async (dep) => {
       try {
-        const linked = issue(
-          await this.get(`/repos/${ref.repo}/issues/${dep.number}`, signal),
-        );
+        const linked =
+          dep.issue ??
+          issue(
+            await this.get(`/repos/${ref.repo}/issues/${dep.number}`, signal),
+          );
         return ticket(
           linked,
           ref.repo,
