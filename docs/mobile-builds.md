@@ -23,10 +23,24 @@ deliverables. A closed prototype ticket does not mean its native screens shipped
 | 1.6.0 / 14 | Clean source `b1359d6f6ac90898f1c5ea225c5f97be8fdeb792` | ARM64 assembly and signature verification passed. No physical phone installation recorded. | GitHub session recovery, Maps and Prototypes, touch feedback, paired starts and read-only sessions, Android updates. |
 | 1.6.2 / 16 | Clean source `c69abf7f32161cd1676d807de58dbf4483ac928f`, PR #413 | ARM64 release build passed in 15m 10s; signer matches 1.6.1. The fix was exercised on an Android 15 emulator through a debug harness of the same canvas code. No physical phone installation recorded. | Canvas frames over the 2 MiB WebView URL limit, runtime-built photo paths, and visible missing-file notices. |
 | 1.6.3 / 17 | Clean source `cc8dbb0939a5622fb15a2650ccacb2ed8eb41dc3`, PR #414 | ARM64 release build passed in 19m 56s; signer matches 1.6.2. Taps and picking were checked in desktop Chrome against the same canvas host. No physical phone installation recorded. | Fixes 1.6.2's invisible failure layer that blocked every tap and scroll on canvas options, and clears that notice when a slow option finishes. |
+| 1.6.4 / 18 | Clean source `3bf476e7981c0bb09fccfa1d3b4b0559174a0ac9`, PR #415 | ARM64 release build passed over several resumed Gradle runs on an overloaded PC; signer matches 1.6.3. CI started this source on an iOS simulator. No physical phone installation recorded. | Renews the GitHub sign-in instead of signing out after 8 hours. |
+
+### Android 1.6.4
+
+The latest [1.6.4 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.4-3bf476e/Wayfinder-1.6.4-3bf476e7-2d882209546c447f848398774d44401f-arm64.apk)
+is version code 18 from clean source `3bf476e7981c0bb09fccfa1d3b4b0559174a0ac9`.
+Its SHA-256 is `1c844be90ff0d76d87ceecdb4f33cc20852d8e604336aaac85fb4f5ccba1e893`.
+It keeps the 1.6.3 package and signing certificate.
+
+It saves GitHub's refresh token and renews the 8-hour access token itself. Anyone
+upgrading signs in once more, because older versions never saved that token. See
+[mobile-sign-in.md](mobile-sign-in.md). A real renewal against GitHub and a
+physical phone installation are Not Verified. It does not include #418 or #420,
+which merged after this source.
 
 ### Android 1.6.3
 
-The latest [1.6.3 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.3-cc8dbb0/Wayfinder-1.6.3-cc8dbb09-4b4f956840934d23a016390abb142cdf-arm64.apk)
+The [1.6.3 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.3-cc8dbb0/Wayfinder-1.6.3-cc8dbb09-4b4f956840934d23a016390abb142cdf-arm64.apk)
 is version code 17 from clean source `cc8dbb0939a5622fb15a2650ccacb2ed8eb41dc3`.
 Its SHA-256 is `7b2df2d6382453129a2d36366fecfd08f3dcfd057e348fddd4a58c6901328a96`.
 It keeps the 1.6.2 package and signing certificate.
@@ -264,7 +278,11 @@ installation timestamp. A unique build ID in both filenames prevents repeated
 builds from overwriting previous APKs. The manifest is saved before installation
 and records a failed installation without claiming the phone was updated.
 `-SkipBuild` packages an already-completed local build;
-use it only immediately after building the same source. A `-working` filename
+use it only immediately after building the same source. If a build is
+interrupted, do not rerun the whole script to continue: it regenerates the
+Android project, which compiles the native code again. In `mobile/android`, set
+`CI=1` and `NODE_ENV=production`, run the script's `gradlew.bat` line, then run
+the script with `-SkipBuild`. A `-working` filename
 means there were source changes beyond the recorded commit. Preserve that
 qualification when reporting provenance.
 
