@@ -197,6 +197,22 @@ export function handOffTransitionNotifications(
   });
 }
 
+/** What the cap drops first: resolved alerts, then ready-to-start notices, then alerts that need the user. Read goes before unread. */
+function evictionRank(item: InboxNotification): number {
+  if (item.resolved === true) return 0;
+  return (item.kind === 'unblocked' ? 1 : 3) + (item.read ? 0 : 1);
+}
+
+/** Keep the inbox within its limit, dropping the oldest of the least important first. Order is unchanged. */
+function capNotifications(items: InboxNotification[]): InboxNotification[] {
+  const excess = items.length - NOTIFICATION_LIMIT;
+  if (excess <= 0) return items;
+  const dropped = new Set([...items]
+    .sort((a, b) => evictionRank(a) - evictionRank(b) || Date.parse(a.createdAt) - Date.parse(b.createdAt))
+    .slice(0, excess));
+  return items.filter((item) => !dropped.has(item));
+}
+
 function isInboxNotification(value: unknown): value is InboxNotification {
   if (typeof value !== 'object' || value === null) return false;
   const raw = value as Record<string, unknown>;
@@ -214,6 +230,8 @@ function isInboxNotification(value: unknown): value is InboxNotification {
 
 export class NotificationInbox {
   private items: InboxNotification[];
+  /** Ids this page last saw in storage. One that has since gone was dropped by another tab. */
+  private storedIds = new Set<string>();
   private snapshots = new Map<string, InboxSnapshot>();
   private handOffs: readonly HandOffStatusDto[] | null = null;
   private eventTimes = new Map<string, number>();
@@ -221,6 +239,7 @@ export class NotificationInbox {
 
   constructor(private readonly storage: Pick<Storage, 'getItem' | 'setItem'>) {
     this.items = this.read();
+    this.rememberStored(this.items);
   }
 
   list(): readonly InboxNotification[] {
@@ -236,9 +255,9 @@ export class NotificationInbox {
     if (this.items.some((item) => item.id === notification.id)) return false;
     const item: InboxNotification = { ...notification, read: notification.read ?? false };
     item.resolved = this.isHandled(item);
-    this.items = [item, ...this.items].slice(0, NOTIFICATION_LIMIT);
+    this.items = capNotifications([item, ...this.items]);
     this.write();
-    return true;
+    return this.items.includes(item);
   }
 
   markAllRead(): void {
@@ -264,6 +283,7 @@ export class NotificationInbox {
 
   refresh(): void {
     this.items = this.read();
+    this.rememberStored(this.items);
   }
 
   reconcileSnapshot(snapshot: InboxSnapshot): void {
@@ -340,25 +360,35 @@ export class NotificationInbox {
   private read(): InboxNotification[] {
     try {
       const parsed: unknown = JSON.parse(this.storage.getItem(NOTIFICATIONS_KEY) ?? '[]');
-      return Array.isArray(parsed) ? parsed.filter(isInboxNotification).slice(0, NOTIFICATION_LIMIT) : [];
+      return Array.isArray(parsed) ? capNotifications(parsed.filter(isInboxNotification)) : [];
     } catch {
       return [];
     }
   }
 
+  private rememberStored(items: readonly InboxNotification[]): void {
+    this.storedIds = new Set(items.map((item) => item.id));
+  }
+
   private mergeStored(): void {
-    const merged = new Map(this.items.map((item) => [item.id, item]));
-    for (const item of this.read()) {
-      const local = merged.get(item.id);
-      merged.set(item.id, local === undefined ? item : { ...local, read: local.read || item.read, resolved: local.resolved === true || item.resolved === true });
+    const stored = this.read();
+    const storedNow = new Set(stored.map((item) => item.id));
+    // An empty read may be a failed one, so only a list that still holds alerts shows what another tab dropped.
+    const local = stored.length === 0 ? this.items : this.items.filter((item) => storedNow.has(item.id) || !this.storedIds.has(item.id));
+    const merged = new Map(local.map((item) => [item.id, item]));
+    for (const item of stored) {
+      const held = merged.get(item.id);
+      merged.set(item.id, held === undefined ? item : { ...held, read: held.read || item.read, resolved: held.resolved === true || item.resolved === true });
     }
-    this.items = [...merged.values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, NOTIFICATION_LIMIT);
+    this.rememberStored(stored);
+    this.items = capNotifications([...merged.values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)));
   }
 
   private write(): boolean {
     try {
       const serialized = JSON.stringify(this.items);
       if (this.storage.getItem(NOTIFICATIONS_KEY) !== serialized) this.storage.setItem(NOTIFICATIONS_KEY, serialized);
+      this.rememberStored(this.items);
       return true;
     } catch {
       // Notifications stay available for this page even when browser storage is full.
