@@ -55,6 +55,7 @@
         <div class="body">
           <section class="stage" aria-label="Tickets">
             <section class="floatbox map-archive-card" id="map-archive-card" aria-label="Archive status" hidden></section>
+            <div class="work-pointers" id="work-pointers" role="group" aria-label="Running and next tickets off screen"></div>
             <div class="canvas-wrap" id="canvas-wrap">
               <div class="canvas-stage" id="canvas-stage">
                 <div class="canvas" id="canvas">
@@ -77,6 +78,8 @@
               <button type="button" id="zoom-out" class="iconbtn" aria-label="Zoom out" data-icon="minus"></button>
               <button type="button" id="zoom-reset" class="iconbtn pct" title="Reset zoom">100%</button>
               <button type="button" id="zoom-in" class="iconbtn" aria-label="Zoom in" data-icon="plus"></button>
+              <span class="rule" aria-hidden="true"></span>
+              <button type="button" id="zoom-fit" class="iconbtn fit" aria-pressed="false" title="Show the whole map"><span data-icon="fit"></span>Fit</button>
             </div>
           </section>
 

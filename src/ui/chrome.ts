@@ -44,6 +44,7 @@ const STATIC_ICONS: Record<string, string> = {
   lock: icons.LOCK,
   minus: icons.MINUS,
   plus: icons.PLUS,
+  fit: icons.FIT,
   play: icons.PLAY,
   repo: icons.REPO,
   check: icons.CHECK,

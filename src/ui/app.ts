@@ -44,6 +44,8 @@ import { bindPan } from './pan.js';
 import { nextTabIndex, tabAttrs, tabPanelAttrs } from './tabs.js';
 import { rememberControlFocus } from './controlFocus.js';
 import type { NavigationController, NavigationView } from './navigation.js';
+import { CONTROLS_HEIGHT, boxAround, fitZoom, largestWorkGroup, workCards, workOffScreen, workPointersHtml } from './workView.js';
+import type { CanvasBox, WorkCard, WorkSide } from './workView.js';
 import { prototypeBoardErrorHtml, prototypeBoardHtml, prototypeBoardLoadingHtml, revealPrototypeSource, selectPrototypeHero, selectPrototypePage, togglePrototypeMore, togglePrototypeRound } from './prototypeBoard.js';
 import { mountCanvasViewer } from './canvasViewer.js';
 import { recordMapOpened } from './homeRecency.js';
@@ -148,6 +150,8 @@ const els = {
   keyMenu: need('keymenu'),
   zoomReset: need('zoom-reset'),
   canvasStage: need('canvas-stage'),
+  fit: need('zoom-fit'),
+  workPointers: need('work-pointers'),
   inspector: need('inspector'),
   hovercard: need('hovercard'),
   toast: need('toast'),
@@ -176,6 +180,16 @@ let view: NavigationView = viewFromQuery(new URLSearchParams(window.location.sea
 let zoom = 1;
 /** The map the canvas was last homed for, so a background refresh keeps the view where it is. */
 let homedMap: number | null = null;
+/** The map the canvas is showing. Null from a map switch until the next map is placed. */
+let placedMap: number | null = null;
+/** What the canvas was last put on, until the user moves it. */
+let canvasMode: 'work' | 'fit' | null = null;
+/** The scroll position `canvasMode` was reached at; any other means the user moved. */
+let placedAt = { left: 0, top: 0 };
+/** Where the user left each map on this page: its zoom and the canvas point at the centre, or Fit. */
+const canvasPlaces = new Map<number, 'fit' | { zoom: number; x: number; y: number }>();
+/** The drawn map's cards, and the running and next ones among them. */
+let drawn: { cards: PositionedNode[]; work: WorkCard[] } = { cards: [], work: [] };
 let inspectorTab: 'brief' | 'ticket' = 'brief';
 let briefSection: keyof MapSections = 'destination';
 
@@ -574,8 +588,8 @@ async function load(mode: 'initial' | 'manual' | 'background'): Promise<boolean>
       if (planningHandOffId !== null) void loadPlanningHandoff();
       if (mode === 'initial' && selected !== null && view === 'map') {
         const node = els.nodes.querySelector<HTMLElement>(`.node[data-number="${String(selected)}"]`);
-        node?.focus();
-        node?.scrollIntoView({ block: 'center', inline: 'center' });
+        // Placing the canvas centres a linked ticket; focus must not move a view the user has since moved.
+        node?.focus({ preventScroll: true });
       }
       // The repository is only known once the snapshot lands, and the clone lookup is keyed to it.
       if (!workspaceAsked) void loadWorkspace().then(refreshLaunch);
@@ -632,6 +646,8 @@ function applySnapshot(nextSnapshot: MapSnapshot, initial: boolean, cached = fal
     if (initialRouteTicketPending) {
       const ticket = routedTicketNumber === null || openedMap === null ? undefined : ticketAt(openedMap, routedTicketNumber);
       if (!cached || ticket !== undefined) initialRouteTicketPending = false;
+      // The cached map may already be on screen without the linked ticket.
+      if (ticket !== undefined && openedMap !== null) placeAgain(openedMap.number);
       selected = ticket?.number ?? null;
     }
     inspectorTab = selected === null ? 'brief' : 'ticket';
@@ -880,6 +896,8 @@ function renderGraph(): void {
 
   const map = currentMap();
   if (map === null || map.tickets.length === 0) {
+    drawn = { cards: [], work: [] };
+    renderCanvasControls();
     setTrustedHtml(els.nodes, '<p class="empty">This map has no tickets yet.</p>');
     setTrustedHtml(els.edges, '');
     return;
@@ -890,6 +908,8 @@ function renderGraph(): void {
   const positions = new Map(layout.nodes.map((node) => [node.number, node]));
   const critical = map.criticalPath.remaining > 0 ? criticalEdges(map.criticalPath) : new Set<string>();
 
+  // The view stays put when a refresh resizes the map, so it no longer shows all of it: Fit is off again.
+  if (canvasMode === 'fit' && (els.canvas.style.width !== `${String(layout.width)}px` || els.canvas.style.height !== `${String(layout.height)}px`)) canvasMode = null;
   els.canvas.style.width = `${String(layout.width)}px`;
   els.canvas.style.height = `${String(layout.height)}px`;
 
@@ -902,8 +922,10 @@ function renderGraph(): void {
 
   if (homedMap !== map.number) {
     homedMap = map.number;
-    requestAnimationFrame(homeCanvas);
+    requestAnimationFrame(placeCanvas);
   }
+  drawn = { cards: layout.nodes, work: workCards(map.tickets, layout.nodes) };
+  renderCanvasControls();
 
   els.edges.setAttribute('viewBox', `0 0 ${String(layout.width)} ${String(layout.height)}`);
   els.edges.setAttribute('width', String(layout.width));
@@ -1633,6 +1655,8 @@ function navigateMap(href: string): boolean {
       route?.repo.toLowerCase() !== snapshot.repo.toLowerCase() || route.mapNumber === null ||
       !snapshot.maps.some((map) => map.number === route.mapNumber)) return false;
   history.pushState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  // A link to one ticket goes to it, wherever the map was left.
+  if (url.searchParams.has('ticket')) placeAgain(route.mapNumber);
   applyMapRoute();
   return true;
 }
@@ -1653,8 +1677,10 @@ function applyMapRoute(): void {
     query = '';
     els.search.value = '';
     hovered = null;
-    zoom = 1;
+    paintZoom(1);
     homedMap = null;
+    placedMap = null;
+    canvasMode = null;
     hideCard();
   }
   const openedMap = currentMap();
@@ -1938,32 +1964,159 @@ function stageOrigin(): { x: number; y: number } {
   return { x: parseFloat(style.paddingLeft), y: parseFloat(style.paddingTop) };
 }
 
+function paintZoom(next: number): void {
+  zoom = next;
+  els.canvas.style.zoom = String(zoom);
+  els.zoomReset.textContent = `${String(Math.round(zoom * 100))}%`;
+}
+
+/** The part of the canvas on screen, in canvas coordinates. */
+function visibleCanvas(): CanvasBox {
+  const origin = stageOrigin();
+  const left = (els.canvasWrap.scrollLeft - origin.x) / zoom;
+  const top = (els.canvasWrap.scrollTop - origin.y) / zoom;
+  return { left, top, right: left + els.canvasWrap.clientWidth / zoom, bottom: top + els.canvasWrap.clientHeight / zoom };
+}
+
 /** Zoom keeping the canvas point under `at` (viewport pixels within the stage) where it is. */
 function setZoom(next: number, at?: { x: number; y: number }): void {
-  const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(next * 100) / 100));
+  // Fit can go below the minimum on a very large map; zooming out from there stays put.
+  const clamped = Math.min(MAX_ZOOM, Math.max(Math.min(MIN_ZOOM, zoom), Math.round(next * 100) / 100));
   const anchor = at ?? { x: els.canvasWrap.clientWidth / 2, y: els.canvasWrap.clientHeight / 2 };
   const origin = stageOrigin();
   const pointX = (els.canvasWrap.scrollLeft + anchor.x - origin.x) / zoom;
   const pointY = (els.canvasWrap.scrollTop + anchor.y - origin.y) / zoom;
-  zoom = clamped;
-  els.canvas.style.zoom = String(zoom);
+  paintZoom(clamped);
   els.canvasWrap.scrollLeft = origin.x + pointX * zoom - anchor.x;
   els.canvasWrap.scrollTop = origin.y + pointY * zoom - anchor.y;
-  els.zoomReset.textContent = `${String(Math.round(zoom * 100))}%`;
   hideCard();
+  canvasMode = null;
+  canvasMoved();
 }
 
-/** Put the canvas's top-left corner at the view's top-left. */
-function homeCanvas(): void {
+/** Put a canvas point at the centre of the view, `raised` pixels above its middle. */
+function centreCanvas(x: number, y: number, nextZoom: number, raised = 0): void {
+  paintZoom(nextZoom);
   const origin = stageOrigin();
-  els.canvasWrap.scrollTo(origin.x, origin.y);
+  els.canvasWrap.scrollTo(origin.x + x * zoom - els.canvasWrap.clientWidth / 2, origin.y + y * zoom - els.canvasWrap.clientHeight / 2 + raised);
+}
+
+/** Centre a box in the space above the Key and zoom controls. */
+function centreBox(box: CanvasBox, nextZoom: number): void {
+  centreCanvas((box.left + box.right) / 2, (box.top + box.bottom) / 2, nextZoom, CONTROLS_HEIGHT / 2);
+}
+
+function canvasSpace(margin: number): { width: number; height: number } {
+  return { width: els.canvasWrap.clientWidth - 2 * margin, height: els.canvasWrap.clientHeight - CONTROLS_HEIGHT };
+}
+
+function settleCanvas(mode: 'work' | 'fit' | null): void {
+  hideCard();
+  canvasMode = mode;
+  placedAt = { left: els.canvasWrap.scrollLeft, top: els.canvasWrap.scrollTop };
+  canvasMoved();
+}
+
+/** Show the largest group of running and next tickets at 100%, or the map's top left when it has none. */
+function showWork(): void {
+  const group = largestWorkGroup(drawn.work, canvasSpace(20));
+  if (group.length > 0) {
+    centreBox(boxAround(group.map((item) => item.card)), 1);
+  } else {
+    paintZoom(1);
+    const origin = stageOrigin();
+    els.canvasWrap.scrollTo(origin.x, origin.y);
+  }
+  settleCanvas('work');
+}
+
+function showWholeMap(): void {
+  if (drawn.cards.length === 0) return;
+  const box = boxAround(drawn.cards);
+  const space = canvasSpace(24);
+  centreBox(box, fitZoom(box, { width: space.width, height: Math.max(1, space.height - 32) }));
+  settleCanvas('fit');
+}
+
+/** Have the next draw of a map place it afresh, instead of where it was left. */
+function placeAgain(mapNumber: number): void {
+  canvasPlaces.delete(mapNumber);
+  homedMap = null;
+}
+
+/** Place a newly opened map: where the user left it, else on its linked ticket, else on the work. */
+function placeCanvas(): void {
+  const map = currentMap();
+  if (map === null || homedMap !== map.number) return;
+  if (els.canvasWrap.hidden) {
+    // Switched to another view first; place it when the map is next drawn.
+    homedMap = null;
+    return;
+  }
+  placedMap = map.number;
+  const place = canvasPlaces.get(map.number);
+  const linked = drawn.cards.find((card) => card.number === selected);
+  if (place === 'fit') {
+    showWholeMap();
+  } else if (place !== undefined) {
+    centreCanvas(place.x, place.y, place.zoom);
+    settleCanvas(null);
+  } else if (linked !== undefined) {
+    centreBox(boxAround([linked]), 1);
+    settleCanvas(null);
+  } else {
+    showWork();
+  }
+}
+
+/** After any move of the canvas, note where the user left it, and update Fit and the pointers to work. */
+function canvasMoved(): void {
+  const map = currentMap();
+  if (map === null || placedMap !== map.number || els.canvasWrap.clientWidth === 0) return;
+  if (canvasMode !== null && (Math.abs(els.canvasWrap.scrollLeft - placedAt.left) > 1 || Math.abs(els.canvasWrap.scrollTop - placedAt.top) > 1)) canvasMode = null;
+  if (canvasMode === 'work') {
+    canvasPlaces.delete(map.number);
+  } else if (canvasMode === 'fit') {
+    canvasPlaces.set(map.number, 'fit');
+  } else {
+    const view = visibleCanvas();
+    canvasPlaces.set(map.number, { zoom, x: (view.left + view.right) / 2, y: (view.top + view.bottom) / 2 });
+  }
+  renderCanvasControls();
+}
+
+let workPointersDrawn = '';
+
+function renderCanvasControls(): void {
+  els.fit.setAttribute('aria-pressed', String(canvasMode === 'fit'));
+  if (els.canvasWrap.clientWidth === 0) return;
+  const html = placedMap === null || placedMap !== currentMap()?.number ? '' : workPointersHtml(workOffScreen(drawn.work, visibleCanvas()));
+  // Panning runs this on every frame; an unchanged pointer keeps its element, so it keeps focus and still clicks.
+  if (html === workPointersDrawn) return;
+  workPointersDrawn = html;
+  const restoreFocus = rememberControlFocus(els.workPointers);
+  setTrustedHtml(els.workPointers, html);
+  restoreFocus();
 }
 
 need('zoom-in').addEventListener('click', () => setZoom(zoom * 1.2));
 need('zoom-out').addEventListener('click', () => setZoom(zoom / 1.2));
-els.zoomReset.addEventListener('click', () => {
-  setZoom(1);
-  homeCanvas();
+els.zoomReset.addEventListener('click', showWork);
+els.fit.addEventListener('click', () => {
+  if (canvasMode === 'fit') showWork();
+  else showWholeMap();
+});
+
+els.workPointers.addEventListener('click', (event) => {
+  const side = (event.target as HTMLElement).closest<HTMLElement>('[data-work-side]')?.dataset['workSide'] as WorkSide | undefined;
+  if (side === undefined) return;
+  const group = largestWorkGroup(workOffScreen(drawn.work, visibleCanvas())[side], canvasSpace(20));
+  const first = group[0];
+  if (first === undefined) return;
+  centreBox(boxAround(group.map((item) => item.card)), 1);
+  settleCanvas(null);
+  // The pointer may be gone now, so from the keyboard focus goes on to the ticket it led to.
+  if (event.detail === 0) els.nodes.querySelector<HTMLElement>(`.node[data-number="${String(first.number)}"]`)?.focus({ preventScroll: true });
 });
 
 els.canvasWrap.addEventListener(
@@ -1982,7 +2135,17 @@ els.canvasWrap.addEventListener(
   { passive: false },
 );
 
-els.canvasWrap.addEventListener('scroll', hideCard, { passive: true });
+els.canvasWrap.addEventListener('scroll', () => {
+  hideCard();
+  canvasMoved();
+}, { passive: true });
+
+// Fit stays fitted as the window or the panel beside it changes size.
+new ResizeObserver(() => {
+  if (els.canvasWrap.clientWidth === 0) return;
+  if (canvasMode === 'fit' && placedMap === currentMap()?.number) showWholeMap();
+  else renderCanvasControls();
+}).observe(els.canvasWrap);
 
 bindPan(els.canvasWrap, (target) => target instanceof Element && target.closest('.node') !== null);
 
