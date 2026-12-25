@@ -54,6 +54,8 @@ export function useReview({ options, current, canvas, storage, store, speech, go
   const [notes, setNotes] = useState<ReadonlyMap<string, Note[]>>(new Map());
   const [state, setState] = useState(() => open(current));
   const [heard, setHeard] = useState({ sure: '', guess: '' });
+  /** The microphone is open. Until then the person must not be told to talk. */
+  const [ready, setReady] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [asking, setAsking] = useState(false);
   const [page, setPage] = useState<'review' | 'confirm' | 'posted' | null>(null);
@@ -142,9 +144,12 @@ export function useReview({ options, current, canvas, storage, store, speech, go
     const talk: Talk = { key: current, draft: dock.draft, heard: '', session: null };
     talking.current = talk;
     setHeard({ sure: '', guess: '' });
+    setReady(false);
     setStopping(false);
     update({ view: 'listen' });
     const session = speech.listen({
+      ready: () => { if (talking.current === talk) setReady(true); },
+      starting: () => { if (talking.current === talk) { setReady(false); onLevel.current(0); } },
       heard: (sure, guess) => {
         if (talking.current !== talk) return;
         talk.heard = joinWords(sure, guess);
@@ -199,7 +204,7 @@ export function useReview({ options, current, canvas, storage, store, speech, go
   }
 
   return {
-    dock, notes: groups, heard, stopping, asking, page, confirm, failure, toast, busy, onLevel,
+    dock, notes: groups, heard, ready, stopping, asking, page, confirm, failure, toast, busy, onLevel,
     voice: speech.available(),
     talk, type, leave,
     allow: () => {

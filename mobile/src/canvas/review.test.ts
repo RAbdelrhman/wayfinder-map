@@ -37,7 +37,7 @@ const send = { name: 'Send', path: ['#send'] };
 
 let values: Map<string, string>;
 let post: ReturnType<typeof vi.fn<(body: string) => Promise<void>>>;
-let voice: { on: SpeechEvents | null; stop: ReturnType<typeof vi.fn<() => void>>; cancel: ReturnType<typeof vi.fn<() => void>>; permission: 'granted' | 'ask' | 'blocked'; answer: 'granted' | 'blocked'; available: boolean };
+let voice: { on: SpeechEvents | null; stop: ReturnType<typeof vi.fn<() => void>>; cancel: ReturnType<typeof vi.fn<() => void>>; permission: 'granted' | 'ask' | 'blocked'; answer: 'granted' | 'blocked'; available: boolean; opens: boolean };
 let review: Review;
 let tree: ReactTestRenderer;
 
@@ -45,7 +45,7 @@ const speech: Speech = {
   available: () => voice.available,
   permission: async () => voice.permission,
   request: async () => { voice.permission = voice.answer; return voice.answer; },
-  listen: on => { voice.on = on; return { stop: voice.stop, cancel: voice.cancel }; },
+  listen: on => { voice.on = on; if (voice.opens) on.ready(); return { stop: voice.stop, cancel: voice.cancel }; },
 };
 function Screen({ issue }: { issue: number | null }) {
   const [current, setCurrent] = useState('R1');
@@ -82,7 +82,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   values = new Map([[EXPLAINED, 'yes']]);
   post = vi.fn(async () => undefined);
-  voice = { on: null, stop: vi.fn<() => void>(), cancel: vi.fn<() => void>(), permission: 'granted', answer: 'granted', available: true };
+  voice = { on: null, stop: vi.fn<() => void>(), cancel: vi.fn<() => void>(), permission: 'granted', answer: 'granted', available: true, opens: true };
   phone.alert.mockClear();
   for (const { key } of options) keepDraft(key, emptyDraft);
 });
@@ -111,6 +111,41 @@ describe('talking', () => {
     await tap('Save note');
     expect(saved('R1')).toEqual([{ name: '', path: [], text: 'Too many screens. Before I send.' }]);
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it('asks for words only once the microphone is open', async () => {
+    voice.opens = false;
+    await mount();
+    await tap('Talk');
+    expect(screen()).toContain('Starting…');
+    expect(screen()).not.toContain('Listening');
+    expect(screen()).not.toContain('Go ahead');
+    expect(find('Stop and check the text')[0]!.props.disabled).toBe(true);
+    await run(() => voice.on!.ready());
+    expect(screen()).toContain('Listening');
+    expect(screen()).toContain('Go ahead, I’m listening…');
+    await run(() => voice.on!.starting());
+    expect(screen()).toContain('Starting…');
+    expect(screen()).not.toContain('Go ahead');
+    await run(() => voice.on!.done('network'));
+    expect(screen()).toContain('Couldn’t reach the speech service');
+    await tap('Type instead');
+    expect(field().props.autoFocus).toBe(true);
+  });
+
+  it('cancels while starting, and ignores a microphone that opens late', async () => {
+    voice.opens = false;
+    await mount();
+    await tap('Talk');
+    const late = voice.on!;
+    await tap('Cancel');
+    expect(voice.cancel).toHaveBeenCalledTimes(1);
+    await run(() => late.ready());
+    expect(screen()).toContain('Type a note…');
+    await tap('Talk');
+    await run(() => late.ready());
+    expect(screen()).toContain('Starting…');
+    expect(screen()).not.toContain('Listening');
   });
 
   it('cancels back to the words already there and ignores what arrives late', async () => {

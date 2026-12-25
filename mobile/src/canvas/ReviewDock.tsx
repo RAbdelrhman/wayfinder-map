@@ -68,7 +68,7 @@ function Message({ title, children }: { title: string; children: string }) {
 /** The talk bar under the canvas. */
 export function ReviewDock({ review, option }: { review: Review; option: ReviewOption }) {
   const t = useTheme();
-  const { dock, heard, stopping, busy, voice } = review;
+  const { dock, heard, ready, stopping, busy, voice } = review;
   const { view, draft, picking } = dock;
   const field = useRef<TextInput>(null);
   const place = draft.target ? `${draft.target.name}, in ${option.item.id}` : `${option.item.id} · ${option.item.name}`;
@@ -82,16 +82,16 @@ export function ReviewDock({ review, option }: { review: Review; option: ReviewO
   let body: ReactNode;
   if (view === 'listen') body = <>
     <View style={styles.target}>
-      <View style={[styles.dot, { backgroundColor: t.stateFailed }]} />
-      <Text numberOfLines={1} style={[styles.targetText, { color: t.textSecondary }]}><Text style={bold}>{stopping ? 'Finishing' : 'Listening'}</Text> · {place}</Text>
+      <View style={[styles.dot, { backgroundColor: ready ? t.stateFailed : t.textMuted }]} />
+      <Text numberOfLines={1} style={[styles.targetText, { color: t.textSecondary }]}><Text style={bold}>{stopping ? 'Finishing' : ready ? 'Listening' : 'Starting…'}</Text> · {place}</Text>
     </View>
     {/* Not a live region: a screen reader reading the words aloud would be heard as speech. */}
     <Text style={[styles.live, { color: t.textPrimary }]}>{heard.sure}{heard.sure && heard.guess ? ' ' : ''}
-      <Text style={{ color: t.textMuted }}>{heard.guess || (heard.sure ? '' : 'Go ahead, I’m listening…')}</Text></Text>
+      <Text style={{ color: t.textMuted }}>{heard.guess || (ready && !heard.sure ? 'Go ahead, I’m listening…' : '')}</Text></Text>
     <View style={styles.row}>
       <Level onLevel={review.onLevel} />
       <Link label="Cancel" onPress={review.cancel} />
-      <Mic stop label="Stop and check the text" disabled={stopping} onPress={review.stop} />
+      <Mic stop label="Stop and check the text" disabled={stopping || !ready} onPress={review.stop} />
     </View>
   </>;
   else if (view === 'edit') body = <>
