@@ -38,6 +38,11 @@ export class RouteDataCache {
     try { return this.shared.getItem(ROUTE_SCOPE_KEY) === this.scope; } catch { return false; }
   }
 
+  /** Changes when the server's GitHub sign-in does, seen by this tab or another. */
+  accountScope(): string {
+    try { return this.shared.getItem(ROUTE_SCOPE_KEY) ?? this.scope; } catch { return this.scope; }
+  }
+
   private sharedScopeChanged(scope: string): boolean {
     try {
       const sharedScope = this.shared.getItem(ROUTE_SCOPE_KEY);

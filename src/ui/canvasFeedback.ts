@@ -4,15 +4,18 @@ import { shortcutAria, shortcutAssignments, shortcutFromEvent } from '../canvasS
  * option, collected in a closable feedback panel, reviewed there and posted as one comment on the
  * prototype ticket. There is no pick here: the pick is made in the T3 Code thread for the pick ticket.
  */
-import { CANVAS_NOTES_MARKER, canvasNotesComment, canvasNotesThreadMessage, markOrder, markScope, markTitle } from '../canvasNotes.js';
-import type { CanvasMark, CanvasNotesContext, CanvasNotesSource } from '../canvasNotes.js';
+import { CANVAS_NOTES_MARKER, canvasNotesComment, canvasNotesData, canvasNotesThreadMessage, markOrder, markScope, markTitle } from '../canvasNotes.js';
+import type { CanvasNotesContext, CanvasNotesSource } from '../canvasNotes.js';
 import { parsePrototypeFilePath, parsePrototypeShotPath, prototypeAssetRepo } from '../prototypes.js';
 import { scopedApiPath } from '../repoRoutes.js';
 import { BASIC_COLORS, PROJECT_COLOR_TOKENS, clamp, fromHsv, parseColor, rgbText, toHsv } from './canvasColor.js';
 import type { Hsv } from './canvasColor.js';
+import { DraftQueue, draftKey, draftMark, readDraft, writeDraft } from './canvasDrafts.js';
+import type { DraftAccount, DraftMark, DraftRecord } from './canvasDrafts.js';
 import type { CanvasSize } from './canvasPreference.js';
 import { icon, CHECK, CLOSE, COPY, EXTERNAL, INFO, PLAY, PLUS, REFRESH } from './icons.js';
 import { escapeHtml, renderMarkdown } from './markdown.js';
+import { ROUTE_SCOPE_KEY } from './routeData.js';
 import { insertTrustedHtml, setTrustedHtml } from './trustedHtml.js';
 
 export const FEEDBACK_ICONS = {
@@ -67,12 +70,15 @@ export interface FeedbackHost {
   post?: (url: string, body: unknown) => Promise<unknown>;
   /** False where the page cannot select a T3 Code thread (the canvas embedded in a conversation): no Open T3 Code thread. */
   opensThreads?: boolean;
+  /** Whose unsent notes are kept on this computer. Without it they stay in memory. */
+  account?: DraftAccount;
 }
 
-interface Mark extends CanvasMark {
+interface Mark extends DraftMark {
+  /** This page's number for it, in the DOM and to the canvas. */
   id: number;
-  /** Pins: the element under the pin and the place inside it, for tracking only (not posted). */
-  anchor?: { selector: string; ax: number; ay: number };
+  /** The same in every tab and after a reload. */
+  uid: string;
 }
 /** A comment on GitHub, and the ticket's T3 Code thread when the post found one: tracked, or linked to the issue in T3 Code. */
 interface Posted {
@@ -100,6 +106,14 @@ interface Session {
   copied: boolean;
   /** No bridge: the option the person says is showing. */
   chosen: string | null;
+  /** Where its unsent notes are stored, or null while they stay in memory. */
+  draft: string | null;
+  /** Each unsent mark's content and when it changed; `json` is null once it is deleted or posted. */
+  stamps: Map<string, { at: number; json: string | null }>;
+  /** What was posted of each mark, so only what differs from it is still unsent. */
+  sent: Map<string, string>;
+  /** A write is waiting for its turn; it takes the marks as they are then. */
+  saving: boolean;
 }
 type Rect = { left: number; top: number; width: number; height: number };
 export type CanvasHit =
@@ -154,6 +168,14 @@ export function postedAgo(at: number, now = Date.now()): string {
   return `on ${new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
 }
 
+// randomUUID is unavailable in the insecure and opaque pages the inline canvas can run in.
+const newUid = (): string => Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+/** The part of a mark that reaches the comment. */
+const sentForm = (mark: DraftMark): string => canvasNotesData({ branch: '', sha: null, source: 'dom', pages: [], options: {} }, [mark]);
+
+/** How far apart changes to notes ask again for a sign-in that could not be read. */
+const ACCOUNT_RETRY_MS = 5000;
+
 const SPIN = '<span class="cf-spin" aria-hidden="true"></span>';
 const T3_NEXT = 'Return to your T3 Code thread to continue.';
 
@@ -166,7 +188,14 @@ export function commentPreviewHtml(markdown: string): string {
 }
 
 export class CanvasFeedback {
+  /** By account and canvas URL. */
   private readonly sessions = new Map<string, Session>();
+  /** Null until the sign-in is read; notes made meanwhile become the account's. */
+  private account: string | null = null;
+  /** Sign-in reads still out, and when the last one was asked. */
+  private accountReads = 0;
+  private accountAskedAt = 0;
+  private readonly drafts = new DraftQueue();
   private nextId = 1;
   private nextRequest = 1;
   private readonly requests = new Map<
@@ -261,12 +290,133 @@ export class CanvasFeedback {
   private session(): Session | null {
     const context = this.host.context();
     if (!context) return null;
-    let session = this.sessions.get(context.url);
+    let session = this.sessions.get(this.sessionKey(context.url));
     if (!session) {
-      session = { marks: [], posted: null, last: null, posting: false, failed: null, bar: false, send: { state: 'idle' }, copied: false, chosen: null };
-      this.sessions.set(context.url, session);
+      session = {
+        marks: [], posted: null, last: null, posting: false, failed: null, bar: false, send: { state: 'idle' }, copied: false, chosen: null,
+        draft: draftKey(this.account, context.url), stamps: new Map(), sent: new Map(), saving: false,
+      };
+      this.sessions.set(this.sessionKey(context.url), session);
+      this.pull(session);
     }
     return session;
+  }
+  private sessionKey(url: string, account = this.account): string {
+    return JSON.stringify([account, url]);
+  }
+
+  // ---------- unsent notes on this computer ----------
+  /** Times each unsent mark that changed, and each one deleted or posted, since the last look. */
+  private stamp(session: Session): void {
+    const set = (uid: string, json: string | null): void => {
+      const before = session.stamps.get(uid);
+      if (before ? before.json !== json : json !== null) session.stamps.set(uid, { at: Math.max(Date.now(), (before?.at ?? 0) + 1), json });
+    };
+    const unsent = new Set<string>();
+    for (const mark of session.marks) {
+      const kept = session.sent.get(mark.uid) === sentForm(mark) ? null : draftMark(mark);
+      if (!kept) continue;
+      unsent.add(mark.uid);
+      set(mark.uid, JSON.stringify(kept));
+    }
+    for (const uid of session.stamps.keys()) if (!unsent.has(uid)) set(uid, null);
+  }
+  private records(session: Session): DraftRecord[] {
+    return [...session.stamps].map(([id, { at, json }]) => ({ id, at, ...(json === null ? {} : { mark: JSON.parse(json) as DraftMark }) }));
+  }
+  /** Call after any change to a session's marks. */
+  private save(session: Session | null): void {
+    if (!session) return;
+    this.stamp(session);
+    if (this.account === null && this.accountReads === 0 && Date.now() - this.accountAskedAt >= ACCOUNT_RETRY_MS) this.checkAccount(false);
+    if (session.draft === null || session.saving) return;
+    session.saving = true;
+    this.drafts.run(() => {
+      session.saving = false;
+      if (session.draft !== null) writeDraft(session.draft, this.records(session));
+      if (this.pull(session)) this.repaint();
+    });
+  }
+  /**
+   * Takes what another tab, or this page before a reload, wrote since. It never writes, so two tabs cannot echo.
+   * Returns whether the open canvas's marks changed.
+   */
+  private pull(session: Session): boolean {
+    // What is being posted, or was, stays as it is on screen until the person moves on.
+    if (session.draft === null || session.posting || session.posted) return false;
+    this.stamp(session);
+    let changed = false;
+    for (const { id: uid, at, mark } of readDraft(session.draft)) {
+      if (at <= (session.stamps.get(uid)?.at ?? 0)) continue;
+      const here = session.marks.findIndex((candidate) => candidate.uid === uid);
+      // This tab posted it: it stays listed here with the rest of what was posted.
+      if (!mark && session.sent.has(uid)) continue;
+      session.stamps.set(uid, { at, json: mark ? JSON.stringify(mark) : null });
+      if (mark) {
+        const id = session.marks[here]?.id ?? this.nextId++;
+        session.marks.splice(here < 0 ? session.marks.length : here, here < 0 ? 0 : 1, { ...mark, id, uid });
+        if (this.editing === id && mark.type === 'color') this.hsv = toHsv(safeColor(mark.to));
+      } else if (here >= 0) {
+        if (this.editing === session.marks[here]!.id) this.editing = null;
+        session.marks.splice(here, 1);
+      } else continue;
+      changed = true;
+    }
+    return changed && this.host.context() !== null && this.session() === session;
+  }
+  /** Adds one session's marks to another's, keeping the newer of a mark both have. */
+  private carry(from: Session, to: Session): void {
+    this.stamp(from);
+    this.stamp(to);
+    for (const mark of from.marks) {
+      const there = to.marks.findIndex((candidate) => candidate.uid === mark.uid);
+      if (there < 0) to.marks.push(mark);
+      else if ((from.stamps.get(mark.uid)?.at ?? 0) > (to.stamps.get(mark.uid)?.at ?? 0)) to.marks[there] = mark;
+      else continue;
+      const sent = from.sent.get(mark.uid);
+      if (sent !== undefined) to.sent.set(mark.uid, sent);
+    }
+    to.posted = null;
+  }
+  /** Shows the notes of whoever is signed in. `opening`: show nobody's until a possibly changed sign-in is read. */
+  private checkAccount(opening: boolean): void {
+    const source = this.host.account;
+    if (!source) return;
+    const known = source.known();
+    if (known !== null || opening) this.useAccount(known);
+    if (known !== null) return;
+    this.accountReads++;
+    this.accountAskedAt = Date.now();
+    void source.read().then((account) => {
+      this.accountReads--;
+      if (account !== null && this.useAccount(account)) this.repaint();
+    });
+  }
+  private useAccount(account: string | null): boolean {
+    const before = this.account;
+    if (account === before) return false;
+    this.account = account;
+    if (before === null && account !== null) {
+      // Typed before the sign-in was read: these are this account's.
+      for (const [key, session] of [...this.sessions]) {
+        const [owner, url] = JSON.parse(key) as [string | null, string];
+        if (owner !== null) continue;
+        this.sessions.delete(key);
+        const there = this.sessions.get(this.sessionKey(url));
+        if (there && session.marks.length) this.carry(session, there);
+        if (!there) {
+          session.draft = draftKey(account, url);
+          this.sessions.set(this.sessionKey(url), session);
+        }
+        this.save(there ?? session);
+      }
+    } else {
+      this.dialog?.close();
+      this.panel = 'edit';
+    }
+    if (!this.marks.some((mark) => mark.id === this.editing)) this.editing = null;
+    if (this.session()?.posted && this.panel === 'edit') this.panel = 'posted';
+    return true;
   }
   private get marks(): Mark[] {
     return this.session()?.marks ?? [];
@@ -820,6 +970,7 @@ export class CanvasFeedback {
         const anchor = anchorOf(hit);
         if (anchor) mark.anchor = anchor;
         else delete mark.anchor;
+        this.save(this.session());
       }
       this.paint();
       return;
@@ -1003,13 +1154,15 @@ export class CanvasFeedback {
     }, 3000);
     this.paintMarks();
   }
-  private add(mark: Omit<Mark, 'id'>): void {
+  private add(mark: DraftMark): void {
     const session = this.session();
     const context = this.host.context();
     if (!session || !context) return;
-    const added = { ...mark, id: this.nextId++ } as Mark;
+    const added: Mark = { ...mark, id: this.nextId++, uid: newUid() };
     session.marks.push(added);
     this.say(`${this.title(context, session.marks.length - 1)} added.`);
+    session.posted = null;
+    this.save(session);
     this.edit(added.id);
   }
   private edit(id: number, focusNote = true): void {
@@ -1035,6 +1188,7 @@ export class CanvasFeedback {
     if (!session) return;
     session.marks = session.marks.filter((mark) => mark.id !== id);
     if (this.editing === id) this.editing = null;
+    this.save(session);
     this.say('Deleted.');
     this.repaint();
   }
@@ -1098,23 +1252,37 @@ export class CanvasFeedback {
   /** A new canvas opened in the viewer. */
   /** The canvas moved to a newer round: notes not yet posted go with it, so a refresh never drops a draft. */
   moveDrafts(from: string, to: string): void {
-    const session = this.sessions.get(from);
+    const session = this.sessions.get(this.sessionKey(from));
     if (from === to || !session || session.posted || session.marks.length === 0) return;
-    const there = this.sessions.get(to);
-    this.sessions.delete(from);
-    if (!there) {
-      this.sessions.set(to, session);
-      return;
+    const there = this.sessions.get(this.sessionKey(to));
+    this.sessions.delete(this.sessionKey(from));
+    this.stamp(session);
+    const left: Session = { ...session, marks: [], stamps: new Map(session.stamps), saving: false };
+    if (there) {
+      // The newer round already has a session: add these notes to it, and keep what it last posted.
+      this.carry(session, there);
+    } else {
+      this.sessions.set(this.sessionKey(to), session);
+      session.draft = draftKey(this.account, to);
+      session.stamps.clear();
     }
-    // The newer round already has a session: add these notes to it, and keep what it last posted.
-    there.marks.push(...session.marks);
-    there.posted = null;
+    const moved = there ?? session;
+    this.stamp(moved);
+    this.stamp(left);
+    this.drafts.run(() => {
+      // The old round's copy goes only once the new round's is stored.
+      if (moved.draft !== null && writeDraft(moved.draft, this.records(moved)) && left.draft !== null) writeDraft(left.draft, this.records(left));
+      if (this.pull(moved)) this.repaint();
+    });
   }
   reset(): void {
     this.tool = null;
     this.editing = null;
     this.hover = null;
-    this.panel = this.session()?.posted ? 'posted' : 'edit';
+    this.checkAccount(true);
+    const session = this.session();
+    if (session) this.pull(session);
+    this.panel = session?.posted ? 'posted' : 'edit';
     this.dialog?.close();
     this.layout.clear();
     this.viewport = null;
@@ -1135,6 +1303,9 @@ export class CanvasFeedback {
     if (!repo) return;
     const ticket = context.ticket;
     const body = this.comment(context);
+    this.stamp(session);
+    const started = Date.now();
+    const sending = new Map(session.marks.map((mark) => [mark.uid, { form: sentForm(mark), at: session.stamps.get(mark.uid)?.at }]));
     session.posting = true;
     session.failed = null;
     this.say(ticket === null ? 'Sending to T3 Code…' : `Posting to GitHub, #${String(ticket)}…`);
@@ -1149,6 +1320,17 @@ export class CanvasFeedback {
       const url = ticket === null ? '' : typeof result.url === 'string' && result.url.startsWith('https://github.com/') ? result.url : `https://github.com/${repo}/issues/${String(ticket)}`;
       const sent: Posted = { url, body, at: Date.now(), handOffId: typeof result.handOffId === 'string' ? result.handOffId : null, linkedThread: result.linkedThread === true };
       if (ticket !== null) session.last = sent;
+      // The notes may have moved to a newer round or a just-read account meanwhile. Later edits stay unsent.
+      for (const holder of this.sessions.values()) {
+        const posted = holder.marks.filter((mark) => sending.has(mark.uid));
+        for (const mark of posted) {
+          const { form, at } = sending.get(mark.uid)!;
+          holder.sent.set(mark.uid, form);
+          // Posted as of when the post started, not of the answer: an edit another tab made in between is newer, and stays.
+          if (at !== undefined && holder.stamps.get(mark.uid)?.at === at && sentForm(mark) === form) holder.stamps.set(mark.uid, { at: Math.max(started, at + 1), json: null });
+        }
+        if (posted.length) this.save(holder);
+      }
       const current = here() ? this.host.context() : null;
       if (current && this.comment(current) === body) {
         session.posted = sent;
@@ -1176,6 +1358,7 @@ export class CanvasFeedback {
       }
     } finally {
       session.posting = false;
+      this.pull(session);
       this.repaint();
     }
     if (focus === 'bar') this.focusBar();
@@ -1317,6 +1500,7 @@ export class CanvasFeedback {
     if (!mark) return;
     mark.to = hex;
     this.hsv = hsv;
+    this.save(this.session());
     if (repaint) return this.repaintKeepingPopover();
     // Light update while dragging, so the pointer keeps its capture.
     const pop = this.popLayer.querySelector<HTMLElement>('.cf-pop');
@@ -1402,6 +1586,7 @@ export class CanvasFeedback {
       if (event.key === 'ArrowDown') mark.y = clamp((mark.y ?? 0) + step, 0, 1);
       this.session()!.posted = null;
       delete mark.anchor;
+      this.save(this.session());
       this.track();
       this.moveSelected(mark);
       return true;
@@ -1425,6 +1610,15 @@ export class CanvasFeedback {
   }
 
   private wire(): void {
+    if (this.host.account) {
+      window.addEventListener('storage', (event) => {
+        if (event.key === ROUTE_SCOPE_KEY && this.host.context()) this.checkAccount(false);
+        // Not `some`: every session of that canvas is read, and the open one is repainted.
+        const changed = [...this.sessions.values()].filter((session) => session.draft !== null && session.draft === event.key && this.pull(session));
+        if (changed.length) this.repaint();
+      });
+      window.addEventListener('pagehide', () => this.drafts.flush());
+    }
     const root = this.canvas.closest<HTMLElement>('#canvas-viewer') ?? document.body;
     root.addEventListener('click', (event) => {
       const target = event.target instanceof Element ? event.target : null;
@@ -1552,6 +1746,7 @@ export class CanvasFeedback {
             session.marks = [];
             session.posted = null;
             session.last = null;
+            this.save(session);
           }
           this.panel = 'edit';
           return this.repaint();
@@ -1642,6 +1837,7 @@ export class CanvasFeedback {
             session.posted = null;
             this.host.repaintToolbar();
           }
+          this.save(session);
         }
       }
       if (d['fbHue']) {
@@ -1668,6 +1864,7 @@ export class CanvasFeedback {
         if (mark) {
           mark.option = chosen;
           mark.optionName = this.optionName(context, page.id, chosen);
+          this.save(this.session());
           this.paint();
         }
       }
