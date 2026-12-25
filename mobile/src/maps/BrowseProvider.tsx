@@ -5,9 +5,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
+import { AppState } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 
 import type { Session } from '../auth/deviceFlow';
 import type { TokenSource } from '../auth/tokenKeeper';
@@ -134,6 +137,7 @@ export type Resource<T> = {
   savedAt: number | null;
   refresh: () => void;
 };
+const FRESH_MS = 60_000;
 /** Each screen owns its cancellation scope; an old account/route request cannot paint a new one. */
 export function useResource<T>(
   key: string,
@@ -143,7 +147,10 @@ export function useResource<T>(
 ): Resource<T> {
   const { session, followRevision } = useBrowse();
   const [revision, setRevision] = useState(0);
-  const scope = `${session.login.toLowerCase()}:${key}`;
+  // Follows decide who may see permission-checked content, so changing them starts a new scope and drops the old data.
+  const scope = `${session.login.toLowerCase()}:${key}${canUseCached ? `:${followRevision}` : ''}`;
+  // When the latest load started or finished; 0 after a failure, so coming back tries again.
+  const loadedAt = useRef(0);
   const empty = {
     data: null,
     loading: true,
@@ -159,13 +166,13 @@ export function useResource<T>(
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
+    loadedAt.current = Date.now();
     setState((current) =>
       current.scope === scope
         ? {
             ...current,
-            data: canUseCached ? null : current.data,
-            loading: !!canUseCached || current.data === null,
-            refreshing: !canUseCached && current.data !== null,
+            loading: current.data === null,
+            refreshing: current.data !== null,
             error: null,
             accessDenied: false,
             offline: false,
@@ -203,6 +210,7 @@ export function useResource<T>(
       try {
         const data = await load(controller.signal);
         if (!active) return;
+        loadedAt.current = Date.now();
         const savedAt = await writeCache(
           AsyncStorage,
           session.login,
@@ -222,6 +230,7 @@ export function useResource<T>(
           });
       } catch (error) {
         if (!active) return;
+        loadedAt.current = 0;
         const failure = await resourceFailure(
           AsyncStorage,
           session.login,
@@ -250,5 +259,15 @@ export function useResource<T>(
     canUseCached,
   ]);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  // Only the focused screen listens. A refresh that is still running counts as fresh, so repeated events add nothing.
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = AppState.addEventListener('change', (next) => {
+        if (next === 'active' && Date.now() - loadedAt.current >= FRESH_MS)
+          refresh();
+      });
+      return () => subscription.remove();
+    }, [refresh]),
+  );
   return { ...(state.scope === scope ? state : empty), refresh };
 }
