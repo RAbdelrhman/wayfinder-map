@@ -7,7 +7,7 @@ import { defaultTier, liveChoice, TIER_HINT, TIER_LABEL, tierDefaults, TIERS } f
 import type { Tier } from './models.js';
 import { composerState, consumeNewMapRetryGoal, initialRepository, NEW_MAP_EXAMPLES, repoChipLabel, repositoryOptions } from './newMap.js';
 import type { WorkspaceView } from './newMap.js';
-import { paintIcons, repoIconHtml } from './chrome.js';
+import { paintIcons, repoIconHtml, repoMonogramSvg } from './chrome.js';
 import * as icons from './icons.js';
 import { icon } from './icons.js';
 
@@ -43,10 +43,13 @@ function isModelChoice(value: ModelChoice | null): value is ModelChoice {
   return value !== null;
 }
 
-function repositoryOptionHtml(repo: string, selected: string | null): string {
+/** Each repository icon is a GitHub lookup, so a long list shows monograms past this many rows. */
+const ICON_LIMIT = 50;
+
+function repositoryOptionHtml(repo: string, selected: string | null, index: number): string {
   const on = repo.toLowerCase() === selected?.toLowerCase();
   return `<button type="button" class="new-map-option${on ? ' is-selected' : ''}" role="option" aria-selected="${String(on)}" data-repo="${escapeHtml(repo)}">
-    ${repoIconHtml(repo, 'sm')}<span class="new-map-option-name">${escapeHtml(repo)}</span>${on ? icon(icons.CHECK) : ''}
+    ${index < ICON_LIMIT ? repoIconHtml(repo, 'sm') : `<span class="repo-icon-badge is-sm" aria-hidden="true"><span class="repo-monogram">${repoMonogramSvg(repo)}</span></span>`}<span class="new-map-option-name">${escapeHtml(repo)}</span>${on ? icon(icons.CHECK) : ''}
   </button>`;
 }
 
@@ -74,6 +77,9 @@ export async function renderNewMapPage(context: NewMapPageContext, repositoryQue
   const knownRepos = Array.from(
     new Set([...(context.homeState?.repositories ?? []), ...(initialRepo === '' ? [] : [initialRepo])]),
   );
+  /** Every repository the account can open. Null until the picker first loads them. */
+  let accountRepos: string[] | null = null;
+  let accountReposLoading = false;
   let repo: string | null = initialRepo === '' ? null : initialRepo;
   let tier: Tier = defaultTier();
   let workspace: WorkspaceView | 'loading' | null = repo === null ? null : 'loading';
@@ -142,7 +148,7 @@ export async function renderNewMapPage(context: NewMapPageContext, repositoryQue
   }
 
   function visibleRepoOptions(): string[] {
-    const options = repositoryOptions(repoSearch.value, recents, knownRepos);
+    const options = repositoryOptions(repoSearch.value, recents, [...knownRepos, ...(accountRepos ?? [])]);
     const typed = normalizeRepo(repoSearch.value);
     if (typed !== null && !options.some((candidate) => candidate.toLowerCase() === typed.toLowerCase())) options.unshift(typed);
     return options;
@@ -155,8 +161,28 @@ export async function renderNewMapPage(context: NewMapPageContext, repositoryQue
       : '';
     setTrustedHtml(repoOptions, options.length === 0
       ? `${clearOption}<p class="new-map-empty">No repositories found.</p>`
-      : `${clearOption}${options.map((candidate) => repositoryOptionHtml(candidate, repo)).join('')}`);
+      : `${clearOption}${options.map((candidate, index) => repositoryOptionHtml(candidate, repo, index)).join('')}`);
     paintIcons(repoOptions);
+  }
+
+  /** The account's repositories join the list once loaded. If that fails, the list stays as it is and the next open tries again. */
+  async function loadAccountRepos(): Promise<void> {
+    if (accountRepos !== null || accountReposLoading) return;
+    accountReposLoading = true;
+    try {
+      accountRepos = await context.getJson<string[]>('/api/repositories');
+    } catch {
+      return;
+    } finally {
+      accountReposLoading = false;
+    }
+    if (signal.aborted) return;
+    const focused = document.activeElement instanceof HTMLElement && repoOptions.contains(document.activeElement)
+      ? document.activeElement.dataset['repo'] ?? null
+      : null;
+    renderRepoOptions();
+    positionOpenMenu();
+    if (focused !== null) optionButtons(repoOptions).find((option) => option.dataset['repo'] === focused)?.focus({ preventScroll: true });
   }
 
   function renderModelOptions(): void {
@@ -297,6 +323,7 @@ export async function renderNewMapPage(context: NewMapPageContext, repositoryQue
     renderRepoOptions();
     positionOpenMenu();
     repoSearch.focus();
+    void loadAccountRepos();
   }
 
   function openModelMenu(): void {

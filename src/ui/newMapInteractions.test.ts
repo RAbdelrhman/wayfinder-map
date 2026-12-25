@@ -212,7 +212,7 @@ describe('repository search keyboard selection', () => {
     };
     const context: Record<string, unknown> = {
       repo: 'owner/a', repoSearch, repoOptions, selectRepository,
-      recents: [], knownRepos: ['owner/a', 'owner/b'], normalizeRepo, repositoryOptions,
+      recents: [], knownRepos: ['owner/a', 'owner/b'], accountRepos: null, ICON_LIMIT: 50, normalizeRepo, repositoryOptions,
       escapeHtml, repoIconHtml: () => '', icon: () => '', icons: {}, paintIcons: () => undefined, closeMenu: () => undefined,
     };
     bindings(context, ['visibleRepoOptions', 'renderRepoOptions', 'repositoryOptionHtml', 'optionButtons'], ['repoSearch:keydown']);
@@ -222,5 +222,46 @@ describe('repository search keyboard selection', () => {
     expect(selectRepository).toHaveBeenLastCalledWith('owner/b');
     options.find((option) => option.dataset['clearRepo'] === 'true')?.click();
     expect(selectRepository).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe('the repository picker', () => {
+  function fixture(getJson: () => Promise<string[]>) {
+    let markup = '';
+    const context: Record<string, unknown> = {
+      repo: null, repoSearch: { value: '' }, repoOptions: { set innerHTML(html: string) { markup = html; }, contains: () => false },
+      recents: ['me/recent'], knownRepos: ['me/has-maps'], accountRepos: null, accountReposLoading: false, ICON_LIMIT: 2,
+      normalizeRepo, repositoryOptions, escapeHtml, repoIconHtml: () => '<img>', repoMonogramSvg: () => '', icon: () => '', icons: {}, paintIcons: () => undefined,
+      positionOpenMenu: () => undefined, signal: { aborted: false }, document: { activeElement: null }, HTMLElement: class {}, context: { getJson: vi.fn(getJson) },
+    };
+    bindings(context, ['visibleRepoOptions', 'renderRepoOptions', 'repositoryOptionHtml', 'loadAccountRepos']);
+    (context['renderRepoOptions'] as () => void)();
+    return {
+      context,
+      load: context['loadAccountRepos'] as () => Promise<void>,
+      search: (value: string) => { context['repoSearch'] = { value }; (context['renderRepoOptions'] as () => void)(); },
+      repos: () => [...markup.matchAll(/data-repo="([^"]*)"/g)].map((match) => match[1]),
+      icons: () => markup.split('<img>').length - 1,
+    };
+  }
+
+  it('adds every account repository after the recent ones, looking up icons for the first rows only', async () => {
+    const picker = fixture(async () => ['me/no-maps', 'ME/recent', 'org/other']);
+    await picker.load();
+    expect(picker.repos()).toEqual(['me/recent', 'me/has-maps', 'me/no-maps', 'org/other']);
+    expect(picker.icons()).toBe(2);
+    picker.search('someone/else');
+    expect(picker.repos()).toEqual(['someone/else']);
+  });
+
+  it('keeps its list when loading fails and tries again on the next open', async () => {
+    const getJson = vi.fn<() => Promise<string[]>>().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(['me/no-maps']);
+    const picker = fixture(getJson);
+    await picker.load();
+    expect(picker.repos()).toEqual(['me/recent', 'me/has-maps']);
+    await picker.load();
+    await picker.load();
+    expect(picker.repos()).toEqual(['me/recent', 'me/has-maps', 'me/no-maps']);
+    expect(getJson).toHaveBeenCalledTimes(2);
   });
 });
