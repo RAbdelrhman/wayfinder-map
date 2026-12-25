@@ -185,6 +185,26 @@ describe('whose draft, and of what', () => {
     expect(openTab().notes().sort()).toEqual(['Stored', 'Typed early']);
   });
 
+  it('asks for the sign-in again as notes change after a failed read, but not at every keystroke', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const read = vi.fn(async (): Promise<string | null> => null);
+    const tab = openTab({}, { known: () => null, read });
+    await Promise.resolve();
+    tab.note('T');
+    tab.type(0, 'Ty');
+    expect(read).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 5000);
+    let answer!: (name: string) => void;
+    read.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    tab.type(0, 'Typ');
+    vi.setSystemTime(Date.now() + 5000);
+    tab.type(0, 'Typed');
+    expect(read).toHaveBeenCalledTimes(2);
+    answer(ME);
+    await vi.waitFor(() => expect(readDraft(KEY).map((record) => record.mark?.note)).toEqual(['Typed']));
+    expect(openTab().notes()).toEqual(['Typed']);
+  });
+
   it('stays in memory without an account', async () => {
     const tab = openTab({}, account(null));
     tab.note('Memory only');
@@ -310,6 +330,27 @@ describe('two tabs on one canvas', () => {
     hear(KEY);
     expect(a.viewer.textContent).toContain('Posted to GitHub');
     expect(openTab().notes()).toEqual(['After']);
+  });
+
+  it('keep an edit one tab makes while the other’s post is on its way, and clear the notes nobody edited', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const a = openTab();
+    a.note('Edited');
+    a.note('Untouched');
+    const b = openTab();
+    let answer!: (value: unknown) => void;
+    b.post.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    vi.setSystemTime(Date.now() + 1000);
+    b.submit();
+    vi.setSystemTime(Date.now() + 1000);
+    a.type(0, 'Edited in A');
+    hear(KEY);
+    vi.setSystemTime(Date.now() + 1000);
+    answer({ url: 'https://github.com/octo/repo/issues/42#issuecomment-1' });
+    await vi.waitFor(() => expect(b.viewer.textContent).toContain('Posted to GitHub'));
+    hear(KEY);
+    expect(a.notes()).toEqual(['Edited in A']);
+    expect(openTab().notes()).toEqual(['Edited in A']);
   });
 
   it('merges by mark: newer wins, ties keep the stored one, and old deletions expire', () => {

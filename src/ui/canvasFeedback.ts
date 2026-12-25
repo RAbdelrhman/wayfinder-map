@@ -173,6 +173,9 @@ const newUid = (): string => Array.from(crypto.getRandomValues(new Uint8Array(12
 /** The part of a mark that reaches the comment. */
 const sentForm = (mark: DraftMark): string => canvasNotesData({ branch: '', sha: null, source: 'dom', pages: [], options: {} }, [mark]);
 
+/** How far apart changes to notes ask again for a sign-in that could not be read. */
+const ACCOUNT_RETRY_MS = 5000;
+
 const SPIN = '<span class="cf-spin" aria-hidden="true"></span>';
 const T3_NEXT = 'Return to your T3 Code thread to continue.';
 
@@ -189,6 +192,9 @@ export class CanvasFeedback {
   private readonly sessions = new Map<string, Session>();
   /** Null until the sign-in is read; notes made meanwhile become the account's. */
   private account: string | null = null;
+  /** Sign-in reads still out, and when the last one was asked. */
+  private accountReads = 0;
+  private accountAskedAt = 0;
   private readonly drafts = new DraftQueue();
   private nextId = 1;
   private nextRequest = 1;
@@ -322,6 +328,7 @@ export class CanvasFeedback {
   private save(session: Session | null): void {
     if (!session) return;
     this.stamp(session);
+    if (this.account === null && this.accountReads === 0 && Date.now() - this.accountAskedAt >= ACCOUNT_RETRY_MS) this.checkAccount(false);
     if (session.draft === null || session.saving) return;
     session.saving = true;
     this.drafts.run(() => {
@@ -377,10 +384,13 @@ export class CanvasFeedback {
     if (!source) return;
     const known = source.known();
     if (known !== null || opening) this.useAccount(known);
-    if (known === null)
-      void source.read().then((account) => {
-        if (account !== null && this.useAccount(account)) this.repaint();
-      });
+    if (known !== null) return;
+    this.accountReads++;
+    this.accountAskedAt = Date.now();
+    void source.read().then((account) => {
+      this.accountReads--;
+      if (account !== null && this.useAccount(account)) this.repaint();
+    });
   }
   private useAccount(account: string | null): boolean {
     const before = this.account;
@@ -1293,7 +1303,9 @@ export class CanvasFeedback {
     if (!repo) return;
     const ticket = context.ticket;
     const body = this.comment(context);
-    const sending = new Map(session.marks.map((mark) => [mark.uid, sentForm(mark)]));
+    this.stamp(session);
+    const started = Date.now();
+    const sending = new Map(session.marks.map((mark) => [mark.uid, { form: sentForm(mark), at: session.stamps.get(mark.uid)?.at }]));
     session.posting = true;
     session.failed = null;
     this.say(ticket === null ? 'Sending to T3 Code…' : `Posting to GitHub, #${String(ticket)}…`);
@@ -1311,7 +1323,12 @@ export class CanvasFeedback {
       // The notes may have moved to a newer round or a just-read account meanwhile. Later edits stay unsent.
       for (const holder of this.sessions.values()) {
         const posted = holder.marks.filter((mark) => sending.has(mark.uid));
-        for (const { uid } of posted) holder.sent.set(uid, sending.get(uid)!);
+        for (const mark of posted) {
+          const { form, at } = sending.get(mark.uid)!;
+          holder.sent.set(mark.uid, form);
+          // Posted as of when the post started, not of the answer: an edit another tab made in between is newer, and stays.
+          if (at !== undefined && holder.stamps.get(mark.uid)?.at === at && sentForm(mark) === form) holder.stamps.set(mark.uid, { at: Math.max(started, at + 1), json: null });
+        }
         if (posted.length) this.save(holder);
       }
       const current = here() ? this.host.context() : null;

@@ -167,7 +167,7 @@ export function signedInDraftAccount(): DraftAccount {
     known,
     read: async () => {
       try {
-        const response = await fetch('/api/auth/status', { cache: 'no-store' });
+        const response = await fetch('/api/auth/status', { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
         if (!response.ok) return null;
         const value = (await response.json()) as { host?: unknown; login?: unknown } | null;
         routeData().adoptScope(response);
