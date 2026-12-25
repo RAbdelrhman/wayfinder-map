@@ -208,13 +208,50 @@ describe('useResource', () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
-  it('leaves a screen under another one alone', async () => {
+  it('leaves a screen under another one alone until it is focused again, then refreshes it once', async () => {
+    const { load, replies } = pending();
+    const focus = async (focused: boolean) => { app.focused = focused; await show(load); };
+    await show(load);
+    replies[0]?.resolve('first');
+    await settle();
+    await focus(false);
+    pass(3_600_000);
+    await emit('background', 'active', 'background', 'active');
+    expect(load).toHaveBeenCalledTimes(1);
+    painted = [];
+    await focus(true);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(resource).toMatchObject({ data: 'first', refreshing: true });
+    replies[1]?.resolve('second');
+    await settle();
+    expect(new Set(painted)).toEqual(new Set(['first', 'second']));
+    // That return is spent: going back and forth later does not refresh again.
+    pass(3_600_000);
+    await focus(false);
+    await focus(true);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not refresh on regaining focus when the content is under 60 seconds old', async () => {
     const load = vi.fn<Load>(async () => 'text');
     await show(load);
     app.focused = false;
     await show(load);
-    pass(120_000);
-    await emit('active');
+    pass(59_999);
+    await emit('background', 'active');
+    app.focused = true;
+    await show(load);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not refresh on ordinary back-and-forth without a return', async () => {
+    const load = vi.fn<Load>(async () => 'text');
+    await show(load);
+    pass(3_600_000);
+    for (const focused of [false, true, false, true]) {
+      app.focused = focused;
+      await show(load);
+    }
     expect(load).toHaveBeenCalledTimes(1);
   });
 });
