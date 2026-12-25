@@ -293,6 +293,8 @@ browser's local storage.
 Open the map-name menu (the map's name in the breadcrumb) and choose **Start next · N ready** to hand
 off every ticket that is next at once. A confirm list groups them as Ready, Needs you and Skipped:
 
+- Each group lists the ticket holding up the most unfinished work first (then the longest chain, then the
+  lowest number), and hand-offs start in that order. Auto map uses it too.
 - Task, research and untyped tickets are ticked. Grilling and prototype tickets wait for you in the
   thread, so they start unticked as "Needs you" (tick one to include it).
 - A ticket that already has a live hand-off (or is queued in a running batch) is skipped, and the row

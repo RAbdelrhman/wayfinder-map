@@ -1,6 +1,7 @@
 import type { Calibration } from './autoCalibration.js';
 import { autoDecisionBody, pickAuto, rateByRules, tierMappingOf } from './autoPick.js';
 import type { ProviderUsage, Rating } from './autoPick.js';
+import { criticalFirst } from './criticalFirst.js';
 import { buildCalibrations, rateByRulesTimed, shadowTickets, sharesRatingModel } from './autoShadow.js';
 import type { RatingAnswer } from './autoShadow.js';
 import type { ModelRatingResult } from './autoRater.js';
@@ -349,10 +350,11 @@ export class AutoMapService {
 
   private async start(batch: Pending): Promise<void> {
     if (this.closed) return;
-    const events = [...batch.events.values()].sort((a, b) => a.ticket.number - b.ticket.number);
     // It may have been turned off while the tickets waited to be batched.
     const setting = this.setting(batch.repo, batch.mapNumber);
     const map = await this.deps.loadMap(batch.repo, batch.mapNumber).catch(() => null);
+    // The batch starts in this order, so when slots are scarce the ticket holding up the most work goes first.
+    const events = criticalFirst([...batch.events.values()].map((event) => ({ number: event.ticket.number, event })), map?.tickets ?? []).map(({ event }) => event);
     // An archived map gets nothing: no start and no ready notice, however long the batch waited.
     const archived = (): boolean => this.deps.archived?.(batch.repo, batch.mapNumber) === true;
     if ((map !== null && map.settled !== null) || archived()) return;

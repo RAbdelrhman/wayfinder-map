@@ -1,6 +1,7 @@
 import { setTrustedHtml } from './trustedHtml.js';
 import type { MapSnapshot, WayfinderMap } from '../types.js';
 import { archivedMapsPath, mapPath, repoPath, scopedApiPath } from '../repoRoutes.js';
+import { nextToStart } from '../startNext.js';
 import { escapeHtml } from './markdown.js';
 import { clickedOutside } from './outsideClick.js';
 import { loadWayfinderRepositories } from './wayfinderRepositories.js';
@@ -582,7 +583,7 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
       setTrustedHtml(topbar, '<span class="page-title" aria-current="page">Home</span>');
     }
     paintIcons(topbar);
-    const startTicket = map?.tickets.find((ticket) => ticket.state === 'frontier');
+    const startTicket = map ? nextToStart(map.tickets) : undefined;
     if (mapStartButton !== null) {
       mapStartButton.hidden = page !== 'map' || startTicket === undefined;
       if (startTicket !== undefined) {
