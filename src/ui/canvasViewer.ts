@@ -7,6 +7,7 @@ import { canvasSize, isCanvasSize } from './canvasPreference.js';
 import type { CanvasSize } from './canvasPreference.js';
 import { escapeHtml } from './markdown.js';
 import { icon, BEAKER, CLOSE, EXTERNAL, CHEVRON, CHEVRON_RIGHT, CHECK, REFRESH } from './icons.js';
+import { signedInDraftAccount } from './canvasDrafts.js';
 import { CanvasFeedback } from './canvasFeedback.js';
 import type { CanvasHit } from './canvasFeedback.js';
 import { PosterCache, canvasSkeletonHtml, posterSource } from './canvasPoster.js';
@@ -511,6 +512,7 @@ export function mountCanvasViewer(
       },
       send: (message) => frame?.contentWindow?.postMessage({ wf: 1, ...message }, '*'),
       repaintToolbar: () => paint(),
+      account: signedInDraftAccount(),
     },
     stage,
     viewer.querySelector<HTMLElement>('#vw-feedback')!,

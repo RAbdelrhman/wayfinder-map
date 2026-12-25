@@ -46,6 +46,18 @@ describe('trusted inline feedback controls', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('Posted to GitHub · #42'));
     expect(view.call).toHaveBeenCalledOnce();
   });
+  it('keeps unsent notes in memory: the embedded page has no account to store them under', () => {
+    const setItem = vi.fn();
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem });
+    const view = mount();
+    view.click('[data-fb-tool="note"]');
+    const field = document.querySelector<HTMLTextAreaElement>('#vw-feedback [data-fb-note]')!;
+    field.value = 'Only here';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    view.click('[data-fb-act="panel-review"]');
+    expect(document.body.textContent).toContain('Only here');
+    expect(setItem).not.toHaveBeenCalled();
+  });
   it.each([['a tracked', { handOffId: 'h-42' }], ['a linked', { handOffId: null, linkedThread: true }]] as const)('sends to %s thread, and offers no Open T3 Code thread, which an embedded canvas cannot do', async (_kind, found) => {
     const view = mount();
     view.click('[data-fb-tool="note"]');
