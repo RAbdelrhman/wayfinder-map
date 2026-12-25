@@ -330,7 +330,7 @@ export async function renderHomeLanding(options: HomeLandingOptions): Promise<vo
     options.setAccount(state);
     const availableSnapshots = [...snapshots.values()].filter((snapshot): snapshot is MapSnapshot => snapshot !== null);
     const continueDestination = accountReady ? chooseContinueDestination(recency.lastOpenedMap, handOffs, availableSnapshots) : null;
-    const workItems = accountReady ? buildHomeWorkItems(handOffs, availableSnapshots) : [];
+    const workItems = accountReady ? buildHomeWorkItems(handOffs, availableSnapshots, state.account.login) : [];
     const summaries = new Map<string, RepositorySummary | null>(repositories.map((repo) => {
       const snapshot = snapshots.get(repo.toLocaleLowerCase());
       return [repo.toLocaleLowerCase(), snapshot === undefined || snapshot === null ? null : summarizeRepository(repo, snapshot)];
