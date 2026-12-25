@@ -40,7 +40,12 @@ export type IconName =
   | 'send'
   | 'eye'
   | 'image'
-  | 'expand';
+  | 'expand'
+  | 'mic'
+  | 'micoff'
+  | 'stop'
+  | 'keyboard'
+  | 'shield';
 
 export function Icon({
   name,
@@ -209,6 +214,23 @@ export function Icon({
       )}
       {name === 'expand' && <Path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
       {name === 'send' && <Path d="m22 2-7 20-4-9-9-4zM22 2 11 13" />}
+      {name === 'mic' && (
+        <>
+          <Rect x={9} y={2.5} width={6} height={12} rx={3} />
+          <Path d="M5 11.5a7 7 0 0 0 14 0M12 18.5V22" />
+        </>
+      )}
+      {name === 'micoff' && (
+        <Path d="M3 3l18 18M9 9v2.5a3 3 0 0 0 4.5 2.6M15 11V5.5a3 3 0 0 0-5.8-1M5 11.5a7 7 0 0 0 11.3 5.5M19 11.5a7 7 0 0 1-.6 2.8M12 18.5V22" />
+      )}
+      {name === 'stop' && <Rect x={6} y={6} width={12} height={12} rx={2} fill={color} />}
+      {name === 'keyboard' && (
+        <>
+          <Rect x={2} y={6} width={20} height={12} rx={2} />
+          <Path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+        </>
+      )}
+      {name === 'shield' && <Path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6z" />}
     </Svg>
   );
 }

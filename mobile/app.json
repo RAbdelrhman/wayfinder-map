@@ -44,7 +44,8 @@
       "./plugins/withSharedSources",
       "./plugins/withAppUpdates",
       ["expo-sharing", { "android": { "enabled": true, "singleShareMimeTypes": ["text/plain"] }, "ios": { "enabled": true, "activationRule": { "supportsText": true, "supportsWebURLWithMaxCount": 1 } } }],
-      ["expo-camera", { "cameraPermission": "Wayfinder uses the camera to scan your desktop's pairing code.", "microphonePermission": false, "recordAudioAndroid": false }],
+      ["expo-camera", { "cameraPermission": "Wayfinder uses the camera to scan your desktop's pairing code.", "microphonePermission": "Wayfinder listens only while you talk, to turn your canvas notes into text. It keeps no audio.", "recordAudioAndroid": false }],
+      ["expo-speech-recognition", { "microphonePermission": "Wayfinder listens only while you talk, to turn your canvas notes into text. It keeps no audio.", "speechRecognitionPermission": "Wayfinder turns what you say into the text of a canvas note. You check the text before it is saved." }],
       ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }]
     ]
   }

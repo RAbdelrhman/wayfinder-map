@@ -62,3 +62,11 @@ Docs: https://docs.expo.dev/eas/index.md
 ## GitHub sign-in
 
 The device-flow sign-in lives in `src/auth/`; setting up the GitHub OAuth app and the client ID is in `docs/mobile-sign-in.md`. Get the token for each request from `useAuth()` (`tokens.token()`), which renews it; `state.session.token` goes stale after eight hours. Never store it anywhere but SecureStore (`src/auth/sessionStore.ts`).
+
+## Canvas review and voice notes
+
+- `src/canvas/useReview.ts` holds one review of a whole canvas: the open note, the saved notes of every option and the single post. `ReviewDock.tsx` and `ReviewPages.tsx` draw it. Notes stay in the per-option lists of `notesStore.ts`; a note on the whole option has an empty `path`.
+- Nothing is posted by voice, and nothing is posted before the confirm page has shown the exact comment.
+- `src/canvas/speech.ts` puts `expo-speech-recognition` behind a small interface, so tests use a fake. `phoneSpeech.ts` is the only file that touches the native module, and typing must keep working when that module is missing. Never set `recordingOptions`: Wayfinder keeps no audio.
+- `expo-speech-recognition` is native code. It needs a new native build (not Expo Go, and not an update to an installed build). Its config plugin in `app.json` adds `RECORD_AUDIO` and the speech-service `<queries>` on Android, and the microphone and speech texts on iOS. Keep its major version equal to the Expo SDK's.
+- `expo-camera` must carry the same `microphonePermission` text. With `false` it deletes the text from Info.plist, and iOS kills the app at the first Talk.
