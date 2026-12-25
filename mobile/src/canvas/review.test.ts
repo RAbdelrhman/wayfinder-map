@@ -19,6 +19,8 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ b
 vi.mock('expo-clipboard', () => ({ setStringAsync: phone.copy }));
 vi.mock('../auth/Icon', () => ({ Icon: 'Icon' }));
 vi.mock('../maps/components', () => ({ Card: 'Card', Header: 'Header', useTheme: () => ({}), openExternal: vi.fn() }));
+vi.mock('../maps/TicketImage', () => ({ TicketImage: 'TicketImage' }));
+vi.mock('../maps/TicketTable', () => ({ TicketTable: 'TicketTable' }));
 import { GithubError, GithubNetworkError } from '../maps/github';
 import type { ReviewOption } from './feedback';
 import { emptyDraft } from './feedback';

@@ -8,19 +8,20 @@ import type { Cell } from './ticketText';
 
 /**
  * Render issue Markdown as native text, tables and images. No HTML or remote scripts enter the app. `page` is the issue
- * or comment the text is in, as an API path under the repository, and `url` the same on github.com.
+ * or comment the text is in, as an API path under the repository, and `url` the same on github.com. Text GitHub does not
+ * have yet leaves them out, and images attached to it cannot load.
  */
 export const Markdown = memo(function Markdown({
   body,
   repo,
-  page,
-  url: pageUrl,
+  page = '',
+  url: pageUrl = `https://github.com/${repo}`,
   onIssue,
 }: {
   body: string;
   repo: string;
-  page: string;
-  url: string;
+  page?: string;
+  url?: string;
   onIssue?: (number: number) => void;
 }) {
   const t = useTheme();
