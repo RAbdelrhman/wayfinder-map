@@ -1,5 +1,56 @@
 # Changelog
 
+## [0.2.33](https://github.com/RAbdelrhman/wayfinder-map/compare/v0.2.32...v0.2.33) (2026-12-25)
+
+
+### Features
+
+* **canvas:** keep unsent notes through a reload ([dacf2db](https://github.com/RAbdelrhman/wayfinder-map/commit/dacf2dba7c4781c30b2cbddb40624c2dccecba67))
+* **canvas:** keep unsent notes through a reload ([f16d8fa](https://github.com/RAbdelrhman/wayfinder-map/commit/f16d8fa71025067b4d4664306375d95b9dbbb2f7))
+* **mobile:** reconnect GitHub, browse and annotate prototypes, watch sessions and install Android updates ([b07acc0](https://github.com/RAbdelrhman/wayfinder-map/commit/b07acc00e8d24cc7e1ef6f93ade4991638e5f3b6))
+* **mobile:** recover GitHub sessions, browse prototypes and install Android updates ([44f7e02](https://github.com/RAbdelrhman/wayfinder-map/commit/44f7e0225ebb60c105901a6867840390261b6fc0))
+* **mobile:** refresh the open screen on return and keep it readable ([c5bf397](https://github.com/RAbdelrhman/wayfinder-map/commit/c5bf39701eab0f729262013abe3ad5a57713ddd9))
+* **new-map:** list every repository in the picker ([ff3bb50](https://github.com/RAbdelrhman/wayfinder-map/commit/ff3bb50d1cc2bf2443b899194724ca2bc3ebdde9))
+* start a ticket from the phone on the paired desktop ([7de2316](https://github.com/RAbdelrhman/wayfinder-map/commit/7de2316ce5833f81e53071e5690f0143910fc5cd))
+* start the tickets holding up the most work first ([a3aa2ae](https://github.com/RAbdelrhman/wayfinder-map/commit/a3aa2ae94b3c82a5401455a7c2755571ea5d911e))
+* start the tickets holding up the most work first ([36a4f98](https://github.com/RAbdelrhman/wayfinder-map/commit/36a4f98f69c3db8b9226f28632fc19678dbaffe9))
+
+
+### Bug Fixes
+
+* **canvas:** keep edits made during a post, and retry the sign-in read ([e7db0f8](https://github.com/RAbdelrhman/wayfinder-map/commit/e7db0f85f73ca634fdc0bbf78a6bed4128e3ffe5))
+* **home:** list only tickets waiting on the user in Needs you ([d5792b0](https://github.com/RAbdelrhman/wayfinder-map/commit/d5792b05abe0cfd5fc86a528d8db7a34ffe37930))
+* **inbox:** keep unresolved alerts when the inbox is full ([c226438](https://github.com/RAbdelrhman/wayfinder-map/commit/c226438d5a017a641e225b2b0899099f4cd12293))
+* keep the prompt preview from starting a ticket on an older server ([551397f](https://github.com/RAbdelrhman/wayfinder-map/commit/551397f571fc92576a0a8646621c6a5e093ef151))
+* **mobile:** back off frame retries and observe xlink:href ([eb80ed0](https://github.com/RAbdelrhman/wayfinder-map/commit/eb80ed08b7da02beb1acd784ddc1897c8b925cfb))
+* **mobile:** clear the failure notice when a slow frame reports ready ([cc8dbb0](https://github.com/RAbdelrhman/wayfinder-map/commit/cc8dbb0939a5622fb15a2650ccacb2ed8eb41dc3))
+* **mobile:** discover computed iframe sources before embedding ([b1359d6](https://github.com/RAbdelrhman/wayfinder-map/commit/b1359d6f6ac90898f1c5ea225c5f97be8fdeb792))
+* **mobile:** dispatch only persisted requests and require confirmed thread starts ([bf52d85](https://github.com/RAbdelrhman/wayfinder-map/commit/bf52d8590b594959aa61f4e20e82759fe282b16d))
+* **mobile:** do not count a renewed token as saved over an unreadable entry ([3bf476e](https://github.com/RAbdelrhman/wayfinder-map/commit/3bf476e7981c0bb09fccfa1d3b4b0559174a0ac9))
+* **mobile:** edit saved canvas notes, mark posted ones and keep drafts ([2f1c8ef](https://github.com/RAbdelrhman/wayfinder-map/commit/2f1c8efcf1f5aabf6d100fc9cd814ff8359bf3d4))
+* **mobile:** end the sign-in only when GitHub refuses the refresh token ([f6b1b78](https://github.com/RAbdelrhman/wayfinder-map/commit/f6b1b7881114971f3718b5095185566b3a573bdc))
+* **mobile:** keep rewritten script quotes and scope runtime photo folders ([c0ad3f3](https://github.com/RAbdelrhman/wayfinder-map/commit/c0ad3f339d2887e02668c87bcd85a8919dca4d38))
+* **mobile:** let taps and scrolls reach canvas options again ([a4015ad](https://github.com/RAbdelrhman/wayfinder-map/commit/a4015ad684a24a3561c2199135e12637e0a2684f))
+* **mobile:** let taps and scrolls reach canvas options again ([ea379f8](https://github.com/RAbdelrhman/wayfinder-map/commit/ea379f894b3aaceaa40dd7d6588f0cc76a1f44e6))
+* **mobile:** make queued starts durable and harden reconnect, watch and canvas recovery ([86a504f](https://github.com/RAbdelrhman/wayfinder-map/commit/86a504fc875e633ccf4d0b4644ffcec0ccb1771c))
+* **mobile:** preserve canvas styles and resolve dynamic previews without recursive navigation ([bcf9370](https://github.com/RAbdelrhman/wayfinder-map/commit/bcf9370a16f555775a785f5d59c9f7b5f3bd6845))
+* **mobile:** refresh screens under the open one after a return ([289bb24](https://github.com/RAbdelrhman/wayfinder-map/commit/289bb248fa9182ebb6b70589413bb1ea487134f4))
+* **mobile:** render canvas frames over the 2 MiB URL limit ([7b92c09](https://github.com/RAbdelrhman/wayfinder-map/commit/7b92c09267e51411fc8caa16df702fe35bc0523d))
+* **mobile:** render canvas frames over the 2 MiB URL limit ([2070d00](https://github.com/RAbdelrhman/wayfinder-map/commit/2070d0003ac28d1abde57ab93487414f893dff64))
+* **mobile:** renew the GitHub sign-in instead of signing out after 8 hours ([75051fc](https://github.com/RAbdelrhman/wayfinder-map/commit/75051fc95b6afa002c768b7e98de23dc55d5e320))
+* **mobile:** renew the GitHub sign-in instead of signing out after 8 hours ([7ccbb57](https://github.com/RAbdelrhman/wayfinder-map/commit/7ccbb5777c86ad2f3f220483e950c5a94712a1e2))
+* **mobile:** save photo folders for every page that shares a script ([5067f3f](https://github.com/RAbdelrhman/wayfinder-map/commit/5067f3fb09abee0bf7bba459c7b0fdf17296900d))
+* **mobile:** saved notes, duplicate posts, lost drafts and blocked counts ([cf7a47d](https://github.com/RAbdelrhman/wayfinder-map/commit/cf7a47daee5cc2ed9354b8cc4335178d900b54b0))
+* **mobile:** stop painting unfinished tickets as blocked ([c691231](https://github.com/RAbdelrhman/wayfinder-map/commit/c6912316f63a0dd870612ae9c144c4f539f1afdc))
+* **ui:** show the real prompt when Prompt this sends opens ([1cad05b](https://github.com/RAbdelrhman/wayfinder-map/commit/1cad05b5133293029a36ac5179447f09999c872e))
+* web bug batch and every repository in the new-map picker ([9b04d6a](https://github.com/RAbdelrhman/wayfinder-map/commit/9b04d6a0a82f858418dfd1697f35bdc9b125d164))
+
+
+### Performance Improvements
+
+* **mobile:** open big maps with fewer requests and refresh on return ([259972d](https://github.com/RAbdelrhman/wayfinder-map/commit/259972d2be0ed0e60669ff3f4f6cb2f3f55ebb61))
+* **mobile:** skip needless dependency requests when opening a map ([6413869](https://github.com/RAbdelrhman/wayfinder-map/commit/6413869ef7ba55b2326683e9a356d08e8952ed18))
+
 ## [0.2.32](https://github.com/RAbdelrhman/wayfinder-map/compare/v0.2.31...v0.2.32) (2026-12-17)
 
 
