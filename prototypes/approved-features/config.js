@@ -56,7 +56,7 @@ window.CANVAS = {
               kind: 'note',
               name: 'Know before building',
               boardWidth: 380,
-              text: 'A: “already moving” comes from claims on GitHub, not from a live session. B: needs a speech package the phone app does not have yet, so a new build. A canvas without a ticket, like this board, has no Post button on the phone today; its notes can only be copied or shared. E: auto map only starts tickets that become next after it is on, so resuming must also restart the ones sent back. The reset time comes from the provider as text and can be missing.',
+              text: 'A: “already moving” comes from claims on GitHub, not from a live session. B: needs a speech package the phone app does not have yet, so a new build. A canvas without a ticket, like this board, has no Post button on the phone today; its notes can only be copied or shared. E: turning auto map on already starts what is next, so resuming can reuse that. The reset time comes from the provider as text and can be missing, so it must be turned into a real time.',
             },
             {
               id: 'unchecked',

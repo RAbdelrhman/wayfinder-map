@@ -19,6 +19,7 @@
   let timer = 0, words = null;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const pic = (x, cls = '') => ['light', 'dark'].map((t) => `<img class="${t}-only ${cls}" src="../assets/${x.img}-${t}.webp" alt="">`).join('');
+  const filled = () => st.notes.filter((n) => n.text.trim());
   const count = (i) => st.notes.filter((n) => n.opt === i).length;
   const plural = (n) => `${n} ${n === 1 ? 'note' : 'notes'}`;
   const level = `<span class="level" aria-hidden="true">${[40, 75, 55, 95, 60, 85, 45, 70, 100, 50, 80, 35, 65, 90, 45, 70].map((h, i) => `<span style="--h:${h};--d:${i}"></span>`).join('')}</span>`;
@@ -67,7 +68,7 @@
 
   const bar = (title, back, act) => `${status}<div class="header"><div class="side"><button type="button" class="back" data-a="${act}"><span>${ic('back')}${back}</span></button></div><h1>${title}</h1><div class="side r"></div></div>`;
   const group = (i) => `<div class="grp">${pic(OPTS[i])}<span>${OPTS[i].id} · ${OPTS[i].name}<br><span class="fine">${OPTS[i].page}</span></span></div>`;
-  const post = (label = 'Post to #366') => `<div class="foot"><button type="button" class="btn quiet" style="flex:none" data-to="Copy">Copy</button><button type="button" class="btn quiet" style="flex:none" data-to="Share">Share</button><button type="button" class="btn" data-a="confirm"${st.notes.length ? '' : ' disabled'}>${label}</button></div>`;
+  const post = (label = 'Post to #366') => `<div class="foot"><button type="button" class="btn quiet" style="flex:none" data-to="Copy">Copy</button><button type="button" class="btn quiet" style="flex:none" data-to="Share">Share</button><button type="button" class="btn" data-a="confirm"${filled().length ? '' : ' disabled'}>${label}</button></div>`;
 
   function review() {
     return `${bar('Review', 'Canvas', 'idle')}<div class="scroll"><p class="fine" style="margin:4px 2px 0">${plural(st.notes.length)} on ${new Set(st.notes.map((n) => n.opt)).size} options. Nothing is posted yet.</p>${OPTS.map((x, i) => (count(i) ? group(i) + st.notes.map((n, k) => (n.opt === i ? `<div class="note"><div class="meta3">${n.el ? `Element · ${n.el}` : 'Whole option'}</div>${esc(n.text)}<div class="row"><button type="button" class="link" data-edit="${k}">Edit</button><button type="button" class="link" data-del="${k}">Delete</button></div></div>` : '')).join('') : '')).join('')}</div>${post()}`;
@@ -85,7 +86,7 @@
   }
   function talkPage() {
     const v = st.view, x = cur();
-    const body = v === 'listen' ? `<div class="target" style="justify-content:center"><span class="rec"></span><b>Listening</b></div><div class="live" style="font-size:22px;line-height:31px;text-align:center;flex:1;padding:16px 8px" aria-live="polite">${live(x.say)}</div><div class="row" style="justify-content:space-between"><button type="button" class="link" style="width:72px" data-a="list">Cancel</button>${mic('stop', 'Stop and check the text')}<span style="width:72px"></span></div>`
+    const body = v === 'listen' ? `<div class="target" style="justify-content:center"><span class="rec"></span><b>Listening</b></div><div class="live" style="font-size:22px;line-height:31px;text-align:center;flex:1;padding:16px 8px" aria-live="polite">${live(x.say)}</div><div class="row" style="justify-content:space-between"><button type="button" class="link" style="width:72px" data-a="cancel">Cancel</button>${mic('stop', 'Stop and check the text')}<span style="width:72px"></span></div>`
       : v === 'edit' ? `<div style="flex:1">${editor(5)}</div>${saveRow}`
       : v === 'silent' ? `<div style="flex:1">${silentMsg}</div><div class="row"><button type="button" class="btn quiet" data-a="type">Type instead</button><button type="button" class="btn" data-a="talk">${ic('mic')}Try again</button></div>`
       : `<div style="flex:1">${deniedMsg}</div><div class="row"><button type="button" class="btn quiet" data-to="your phone’s settings for Wayfinder">Open settings</button><button type="button" class="btn" data-a="type">${ic('keyboard')}Type a note</button></div>`;
@@ -114,7 +115,8 @@
     // Behind a dialog, nothing else can be reached.
     if (v === 'ask' || v === 'os') [...app.children].forEach((c) => { if (!c.matches('.sheet, .os, .scrim')) c.inert = true; });
   }
-  const show = (v, focus) => { st.view = v; render(); if (focus) app.querySelector(focus)?.focus(); };
+  // An empty note lives only in B2's list while it is being typed. It is dropped on the way out, so it is never posted.
+  const show = (v, focus) => { if (v !== 'check') st.notes = filled(); st.view = v; render(); if (focus) app.querySelector(focus)?.focus(); };
   function listen() {
     clearInterval(timer);
     words = reduced ? null : 0;
@@ -123,6 +125,19 @@
     timer = setInterval(() => { words += 1; const el = app.querySelector('.live'); if (!el || words >= cur().say.split(' ').length + 2) return clearInterval(timer); el.innerHTML = live(cur().say); }, 240);
   }
   const home = () => (o === 'B3' ? 'list' : 'idle');
+  /** Close the open note before going elsewhere, so the next one starts fresh. False while it has words not saved yet. */
+  const leave = () => {
+    const text = (app.querySelector('#draft')?.value ?? st.draft).trim();
+    if (text !== (st.edit === null ? '' : st.notes[st.edit].text)) { Kit.toast('Save or discard this note first.'); return false; }
+    st.edit = null; st.draft = '';
+    return true;
+  };
+  /** Cancel after "Say more" goes back to the words already there; otherwise it drops the note. */
+  const cancel = () => {
+    if (st.view === 'listen' && (st.draft || st.edit !== null)) return show('edit', '#draft');
+    st.draft = ''; st.edit = null; st.heard = [];
+    return show(home(), '[data-a="talk"]');
+  };
 
   app.addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -130,6 +145,7 @@
     const d = b.dataset;
     if (d.opt !== undefined) {
       const talking = st.view.startsWith('listen');
+      if (!leave()) return;
       if (talking && o === 'B2') st.heard[st.opt] = cur().say;
       if (Number(d.opt) !== st.opt) st.el = null;
       st.opt = Number(d.opt);
@@ -143,7 +159,7 @@
     if (d.talk !== undefined) { st.opt = Number(d.talk); st.el = null; st.draft = ''; return listen(); }
     if (d.type !== undefined) { st.opt = Number(d.type); st.el = null; if (o === 'B2') { st.notes = [...st.notes, { opt: st.opt, text: '' }]; return show('check', `[data-text="${st.notes.length - 1}"]`); } st.draft = ''; return show('edit', '#draft'); }
     const a = d.a;
-    if (!a) return;
+    if (!a || (['page', 'review', 'list'].includes(a) && !leave())) return;
     if (a !== 'more') clearInterval(timer);
     if (a === 'talk') return st.asked ? listen() : show('ask', '[data-a="os"]');
     if (a === 'more') { st.draft = app.querySelector('#draft').value; return listen(); }
@@ -159,7 +175,7 @@
       st.edit = null; st.draft = ''; st.el = null;
       return show(back, back === 'idle' ? '[data-a="talk"]' : undefined);
     }
-    if (a === 'cancel') { st.draft = ''; st.edit = null; st.heard = []; return show(home(), '[data-a="talk"]'); }
+    if (a === 'cancel') return cancel();
     if (a === 'allow') { st.asked = true; return listen(); }
     if (a === 'deny') return show('denied');
     if (a === 'pick') { st.opt = 0; st.el = 'Send'; render(); return Kit.toast('Picked Send. Tap anything on the canvas to pick it.'); }
@@ -169,8 +185,8 @@
     if (a === 'fresh') { st.notes = []; return show(o === 'B3' ? 'canvas' : 'idle'); }
     show(a);
   });
-  app.addEventListener('input', (e) => { if (e.target.dataset.text !== undefined) st.notes[Number(e.target.dataset.text)].text = e.target.value; });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !['idle', 'list', 'canvas'].includes(st.view)) { clearInterval(timer); st.draft = ''; st.edit = null; show(home()); } });
+  app.addEventListener('input', (e) => { if (e.target.dataset.text !== undefined) { st.notes[Number(e.target.dataset.text)].text = e.target.value; app.querySelector('[data-a="confirm"]').disabled = !filled().length; } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !['idle', 'list', 'canvas'].includes(st.view)) { clearInterval(timer); cancel(); } });
   if (o === 'B3' && s === 'idle') st.view = 'list';
   render();
 })();

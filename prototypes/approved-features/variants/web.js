@@ -15,19 +15,21 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const toggle = (b) => b.setAttribute('aria-checked', String(b.getAttribute('aria-checked') !== 'true'));
 
-  /* ---------- the auto map's story: #235 hit Claude's limit at 1:20 PM ---------- */
+  /* ---------- the auto map's story: #230 runs, #235 hit Claude's limit at 1:20 PM, #233, #366 and #373 were still queued ---------- */
+  const QUEUE = [233, 366, 373];
   const known = s !== 'unknown';
   const resumed = isE && s === 'resumed';
   // E2 turns auto map off, as today, and asks. It waits only once you say so.
   const asking = o === 'E2' && (s === 'on' || s === 'unknown');
   const waiting = isE && !asking && (s === 'waiting' || s === 'unknown');
   const autoOn = isE && !asking && s !== 'setup';
+  // E1's menu is shown before the limit: turning auto map on has already started or queued what was next.
+  const before = o === 'E1' && s === 'on';
   const waitWord = known ? 'resumes 4:00 PM' : 'next check 1:50 PM';
 
   const meta = (t) => {
     if (autoOn && t.state === 'frontier') {
       if (waiting) return `<span class="c-automark-meta is-waiting">${ic('CLOCK')}${known ? 'auto map starts this at 4:00 PM' : 'waits for the usage limit'}</span>`;
-      if (!resumed) return `<span class="c-automark-meta">${ic('BOLT')}auto map will start this</span>`;
     }
     if (t.state === 'blocked') return `blocked by ${t.openBlockers.map((n) => `#${n}`).join(', ')}`;
     return t.assignee ? `@${t.assignee}` : t.type;
@@ -35,8 +37,9 @@
   const SPIN = '<span class="handoff-spinner" aria-hidden="true"></span>';
   const chip = (t) => {
     if (t.number === 230 || (resumed && t.number === 235)) return `<span class="chip node-handoff-pill is-working">${ic('PLAY')}<span>Working</span></span>`;
-    if (resumed && t.number === 233) return `<span class="chip node-handoff-pill is-starting">${SPIN}<span>Starting</span></span>`;
-    if (resumed && (t.number === 366 || t.number === 373)) return `<span class="chip node-handoff-pill is-queued">${ic('QUEUE')}<span>Queued ${t.number === 366 ? 1 : 2}</span></span>`;
+    if ((resumed && t.number === 233) || (before && t.number === 235)) return `<span class="chip node-handoff-pill is-starting">${SPIN}<span>Starting</span></span>`;
+    const place = (before ? QUEUE : resumed ? QUEUE.slice(1) : []).indexOf(t.number) + 1;
+    if (place) return `<span class="chip node-handoff-pill is-queued">${ic('QUEUE')}<span>Queued ${place}</span></span>`;
     return `<span class="chip">${ic(STATE[t.state][2])}${STATE[t.state][0]}</span>`;
   };
   const node = (t) => {
@@ -83,6 +86,7 @@
   const bar = (run, queue) => `<span class="batch-bar" aria-hidden="true"><i class="is-run" style="width:${run}%"></i><i class="is-queue" style="width:${queue}%"></i></span>`;
   const trigger = !isE ? null
     : resumed ? ['', `${bar(60, 40)}<span>3 running · 2 queued</span>`]
+    : before ? ['', `${bar(40, 60)}<span>2 running · 3 queued</span>`]
     : asking ? ['is-stopped', `${ic('ALERT')}<span>Stopped: usage limit</span>`]
     : waiting && o !== 'E3' ? ['is-waiting', `${ic('CLOCK')}<span>${known ? 'Resumes 4:00 PM' : 'Next check 1:50 PM'}</span>`]
     : ['', `${bar(100, 0)}<span>1 running · 0 queued</span>`];
@@ -90,9 +94,10 @@
 
   const row = (tone, icn, word, n) => `<li class="batch-row is-${tone}"><span class="batch-status">${icn}${word}</span><span class="batch-title">#${n} ${esc(T(n).title)}</span></li>`;
   const panel = () => {
+    if (before) return `<ol class="batch-list">${row('working', ic('PLAY'), 'Working', 230)}${row('starting', SPIN, 'Starting', 235)}${QUEUE.map((n, i) => row('queued', ic('QUEUE'), `Queued ${i + 1}`, n)).join('')}</ol><div class="batch-actions"><button type="button" class="ghost" data-to="the stop confirmation">Stop the queue</button></div>`;
     if (resumed) return `<ol class="batch-list">${row('working', ic('PLAY'), 'Working', 230)}${row('working', ic('PLAY'), 'Working', 235)}${row('starting', SPIN, 'Starting', 233)}${row('queued', ic('QUEUE'), 'Queued 1', 366)}${row('queued', ic('QUEUE'), 'Queued 2', 373)}</ol><div class="batch-actions"><button type="button" class="ghost" data-to="the stop confirmation">Stop the queue</button></div>`;
-    const why = '<b>Claude usage limit reached.</b> The batch stopped at #235. #230 is still running. #233 went back to next.';
-    const rows = `<ol class="batch-list">${row('failed', ic('ALERT'), 'Usage limit', 235)}${row('working', ic('PLAY'), 'Working', 230)}${row('back', ic('ARROW'), 'Back to next', 233)}</ol>`;
+    const why = '<b>Claude usage limit reached.</b> The batch stopped at #235. #230 is still running. #233, #366 and #373 went back to next.';
+    const rows = `<ol class="batch-list">${row('failed', ic('ALERT'), 'Usage limit', 235)}${row('working', ic('PLAY'), 'Working', 230)}${QUEUE.map((n) => row('back', ic('ARROW'), 'Back to next', n)).join('')}</ol>`;
     if (!asking) {
       const line = known ? 'Auto map resumes at 4:00 PM, when the limit resets.' : 'The limit didn’t say when it resets. Auto map checks every 30 minutes. Next check 1:50 PM.';
       return `<div class="batch-stop is-waiting" role="status">${ic('CLOCK')}<p><span class="p-why">${why}</span><span>${line}</span></p></div>${rows}<div class="batch-actions"><button type="button" class="ghost" data-go="off">${o === 'E2' ? 'Don’t resume' : 'Turn off auto map'}</button><button type="button" class="primary" data-go="resumed">${ic('REFRESH')}Resume now</button></div>`;
@@ -105,7 +110,7 @@
 
   const strip = o !== 'E3' ? '' : waiting
     ? `<div class="p-wait" role="status">${ic('CLOCK')}<p><b>Claude usage limit reached.</b> ${known ? 'Auto map resumes at 4:00 PM. <span>2 h 40 min left</span>' : 'It didn’t say when it resets. <span>Auto map checks every 30 minutes. Next check 1:50 PM.</span>'}</p><button type="button" class="ghost" data-go="off">Turn off auto map</button><button type="button" class="ghost" data-go="resumed">Resume now</button></div>`
-    : resumed ? `<div class="p-wait is-ok" role="status">${ic('CI_PASS')}<p><b>Auto map resumed at 4:00 PM.</b> #235 is running and #233 is starting.</p><button type="button" class="ghost" data-dismiss>Dismiss</button></div>` : '';
+    : resumed ? `<div class="p-wait is-ok" role="status">${ic('CI_PASS')}<p><b>Auto map resumed at 4:00 PM.</b> #235 is running, #233 is starting, and #366 and #373 are queued.</p><button type="button" class="ghost" data-dismiss>Dismiss</button></div>` : '';
 
   const C = M.counts, order = ['frontier', 'claimed', 'blocked', 'done'];
   const fchip = (l, i, n, v) => `<button type="button" class="fchip${l === 'All' ? ' is-on' : ''}" style="--accent: var(${v || '--text-primary'})"${n ? '' : ' disabled'}>${i ? ic(i) : ''}${l} <b>${n}</b></button>`;
@@ -229,6 +234,8 @@
       $('#batch-list').hidden = true;
       $('.p-wait')?.remove();
       $('.c-automark')?.remove();
+      document.querySelectorAll('.c-automark-meta').forEach((el) => { el.parentElement.textContent = T(Number(el.closest('.node').dataset.number)).type; });
+      if ($('#batch').classList.contains('is-waiting')) { $('#batch').className = 'handoff-trigger batch-trigger is-stopped'; $('#batch').innerHTML = `${ic('ALERT')}<span>Stopped: usage limit</span>`; }
     } else if (go) { q.set('s', go); location.search = q.toString(); }
     if (e.target.closest('[data-dismiss]')) $('.p-wait').remove();
     const seg = e.target.closest('.p-try .seg');
