@@ -232,13 +232,14 @@ describe('map switching without reloading the page', () => {
       }) },
       currentMap: () => maps[context['activeMap'] as number],
       planningHandOffId: null, planningHandOff: null, filter: 'claimed', query: 'old search', hovered: 210,
-      els: { search: { value: 'old search' } }, zoom: 1.5, homedMap: 205, selected: 210,
+      els: { search: { value: 'old search' } }, paintZoom: vi.fn(), homedMap: 205, placedMap: 205, selected: 210,
+      canvasPlaces: new Map<number, unknown>([[205, 'fit'], [217, 'fit']]),
       allTickets: (map: { tickets: unknown[] }) => map.tickets, rememberMapOpen: vi.fn(),
       viewFromQuery: (value: string) => value ?? 'map', hideCard: vi.fn(),
       navigation: { setSnapshot: vi.fn(), setActiveView: vi.fn() }, render: vi.fn(),
       load: vi.fn(async () => true), loadPlanningHandoff: vi.fn(),
     };
-    bindings(context, ['navigateMap', 'applyMapRoute']);
+    bindings(context, ['navigateMap', 'applyMapRoute', 'placeAgain']);
     return { context, maps, location, navigate: context['navigateMap'] as (href: string) => boolean };
   }
 
@@ -252,6 +253,18 @@ describe('map switching without reloading the page', () => {
     expect(context['query']).toBe('');
     expect(context['render']).toHaveBeenCalledOnce();
     expect(context['load']).toHaveBeenCalledWith('background');
+  });
+
+  it('keeps where a map was left, unless the link names a ticket', () => {
+    const { context, navigate } = fixture();
+    const places = context['canvasPlaces'] as Map<number, unknown>;
+    navigate('/repos/owner/repo/maps/217');
+    expect(places.has(217)).toBe(true);
+    expect(context['placedMap']).toBeNull();
+    context['homedMap'] = 217;
+    navigate('/repos/owner/repo/maps/217?ticket=225');
+    expect(places.has(217)).toBe(false);
+    expect(context['homedMap']).toBeNull();
   });
 
   it('reads unloaded ticket details and restores the previous map on browser Back', () => {
@@ -288,6 +301,45 @@ describe('map switching without reloading the page', () => {
       expect(context['load']).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('placing a newly opened map', () => {
+  function fixture(over: Record<string, unknown> = {}) {
+    const context: Record<string, unknown> = {
+      currentMap: () => ({ number: 217 }), homedMap: 217, placedMap: null, selected: null,
+      els: { canvasWrap: { hidden: false } }, canvasPlaces: new Map(), drawn: { cards: [{ number: 225 }], work: [] },
+      boxAround: (cards: unknown) => cards,
+      showWork: vi.fn(), showWholeMap: vi.fn(), centreCanvas: vi.fn(), centreBox: vi.fn(), settleCanvas: vi.fn(),
+      ...over,
+    };
+    bindings(context, ['placeCanvas']);
+    (context['placeCanvas'] as () => void)();
+    return context;
+  }
+
+  it('opens on the work', () => {
+    expect(fixture()['showWork']).toHaveBeenCalledOnce();
+  });
+
+  it('opens on a linked ticket instead', () => {
+    const context = fixture({ selected: 225 });
+    expect(context['centreBox']).toHaveBeenCalledWith([{ number: 225 }], 1);
+    expect(context['showWork']).not.toHaveBeenCalled();
+  });
+
+  it('goes back to where the map was left', () => {
+    const context = fixture({ canvasPlaces: new Map([[217, { zoom: 0.8, x: 10, y: 20 }]]) });
+    expect(context['centreCanvas']).toHaveBeenCalledWith(10, 20, 0.8);
+    expect(context['showWork']).not.toHaveBeenCalled();
+    expect(fixture({ canvasPlaces: new Map([[217, 'fit']]) })['showWholeMap']).toHaveBeenCalledOnce();
+  });
+
+  it('waits when the table took over, and leaves another map alone', () => {
+    const table = fixture({ els: { canvasWrap: { hidden: true } } });
+    expect(table['homedMap']).toBeNull();
+    expect(table['showWork']).not.toHaveBeenCalled();
+    expect(fixture({ homedMap: 205 })['showWork']).not.toHaveBeenCalled();
+  });
 });
 
 class SelectFixture {
@@ -387,7 +439,7 @@ describe('focus through the production redraw paths', () => {
       els: { nodes, edges: new ElementFixture(document), canvas: { style: {} }, canvasWrap: { hidden: false }, tableWrap: { hidden: true }, protoWrap: { hidden: true } },
       hideCard: () => undefined, graphTickets: () => [], DEFAULT_LAYOUT: {},
       layoutTickets: () => ({ width: 200, height: 100, nodes: [{ number: 11 }], edges: [] }),
-      nodeHtml: () => '<button data-number="11"></button>', homedMap: 1, syncHighlights: () => undefined,
+      nodeHtml: () => '<button data-number="11"></button>', homedMap: 1, canvasMode: null, syncHighlights: () => undefined, workCards: () => [], renderCanvasControls: () => undefined,
       rememberControlFocus,
     };
     bindings(context, ['renderGraph']);
@@ -498,7 +550,7 @@ describe('a canvas destination on an archived map (d)', () => {
       initialRouteTicketPending: true, routedTicketNumber: 11, window: { location },
       parseRepoPagePath, repoPath: () => '/repos/octo/one', navigation: null,
       notifyNewStalls: vi.fn(), mapEventInbox: { reconcileSnapshot: vi.fn() }, renderSynced: vi.fn(), flushPendingMapEvents: vi.fn(),
-      rememberMapOpen: vi.fn(), render: vi.fn(), currentMap: () => archived,
+      rememberMapOpen: vi.fn(), render: vi.fn(), currentMap: () => archived, placeAgain: vi.fn(),
       prototypeLoads: new Map([[205, { status: 'ready', list: [prototype] }]]), repoName: () => 'octo/one',
       prototypeTileHtml, prototypeBranch: () => 'prototype/11-old', escapeHtml,
     };
