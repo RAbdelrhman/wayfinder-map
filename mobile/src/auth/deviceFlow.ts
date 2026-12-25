@@ -232,9 +232,9 @@ function readGrant(body: Record<string, unknown>, now: number): TokenGrant | nul
 
 export type RefreshResult =
   | { kind: 'renewed'; grant: TokenGrant }
-  // GitHub answered and won't renew: the refresh token was used, revoked, or left idle for six months.
+  // GitHub said `bad_refresh_token`: it was used, revoked, or left idle for six months.
   | { kind: 'refused' }
-  // No usable answer, so nothing is known about the refresh token.
+  // Any other answer, or none, says nothing about the refresh token.
   | { kind: 'unavailable' };
 
 /** Trades a refresh token for a new pair. The device flow needs no client secret here. */
@@ -256,7 +256,7 @@ export async function refreshAccessToken(
   }
   const grant = readGrant(body, deps.now());
   if (grant) return { kind: 'renewed', grant };
-  return typeof body.error === 'string' && body.error !== 'slow_down' ? { kind: 'refused' } : { kind: 'unavailable' };
+  return { kind: body.error === 'bad_refresh_token' ? 'refused' : 'unavailable' };
 }
 
 export async function pollForToken(deps: FlowDeps, grant: DeviceGrant, signal: AbortSignal): Promise<PollResult> {

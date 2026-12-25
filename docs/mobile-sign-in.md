@@ -58,9 +58,8 @@ without use.
   written to secure storage before any request uses it.
 - If secure storage is locked, the new token works from memory and the next
   request saves it again.
-- A dropped connection, a 5xx or a rate limit during a renewal leaves the sign-in
-  in place. Only an error answer from GitHub, such as `bad_refresh_token`, counts
-  as a refusal.
+- Only GitHub's `bad_refresh_token` answer counts as a refusal. A dropped
+  connection, a 5xx, a rate limit or any other error leaves the sign-in in place.
 - A renewal that finishes after a sign-out or a new sign-in is not stored.
 - If the phone loses GitHub's answer to a renewal, the old refresh token is already
   used up and the next renewal is refused. That needs a new sign-in.

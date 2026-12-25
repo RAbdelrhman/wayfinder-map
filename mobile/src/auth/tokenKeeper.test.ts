@@ -132,6 +132,7 @@ describe('when a renewal does not go through', () => {
     ['a 503', async () => Response.json({ error: 'unavailable' }, { status: 503 })],
     ['a rate limit', async () => Response.json({ message: 'Too many requests' }, { status: 429 })],
     ['slow_down', async () => Response.json({ error: 'slow_down' })],
+    ['an error about something else', async () => Response.json({ error: 'incorrect_client_credentials' })],
   ])('stays signed in through %s and recovers', async (_label, reply) => {
     const { api, clock, store, rejected, answerRefreshWith } = await setup();
     clock.now += 11 * HOUR;
