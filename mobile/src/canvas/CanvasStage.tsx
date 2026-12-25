@@ -5,7 +5,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import { useTheme } from '../maps/components';
 import { allowedCanvasNavigation } from './host';
-import { feedbackText, markScript, readNotes, stageMessage, type Note, type Target } from './feedback';
+import { editDraft, emptyDraft, feedbackText, isPosted, markScript, notesToPost, removeNote, saveDraft, stageMessage, unsaved,
+  type Draft, type Note } from './feedback';
+import { keepDraft, keptDraft, notesStore } from './notesStore';
+
+const store = notesStore(AsyncStorage);
 
 type Props = {
   html: string;
@@ -27,37 +31,38 @@ function Stage({ html, frame, feedbackKey, feedbackTitle = 'Canvas feedback', fu
   const key = 'canvas-feedback:v1:' + feedbackKey;
   const [notes, setNotes] = useState<Note[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [select, setSelect] = useState(false);
+  const [draft, setDraft] = useState<Draft>(() => keptDraft(key) ?? emptyDraft);
+  const [select, setSelect] = useState(() => unsaved(draft));
   const [list, setList] = useState(false);
-  const [chain, setChain] = useState<Target[]>([]);
-  const [index, setIndex] = useState(0);
-  const [draft, setDraft] = useState('');
   const [scale, setScale] = useState(1);
   const [loaded, setLoaded] = useState(0);
+  const { chain, index } = draft;
   const current = chain[index];
+  const typing = unsaved(draft);
   const selecting = select && !full;
   const message = feedbackText(feedbackTitle, notes ?? []);
 
   useEffect(() => {
     let live = true;
-    void AsyncStorage.getItem(key).then(readNotes).then(items => {
+    void store.load(key).then(items => {
       if (live) setNotes(items);
     }).catch(() => { if (live) Alert.alert('Could not load saved feedback'); });
     return () => { live = false; };
   }, [key]);
 
+  // Another option replaces this stage, so a half-typed note waits outside it.
+  useEffect(() => keepDraft(key, draft), [key, draft]);
+
   useEffect(() => {
     frame.current?.injectJavaScript(markScript(selecting, notes ?? [], current));
   }, [frame, selecting, notes, current, loaded]);
 
-  async function persist(items: Note[]) {
+  async function persist(change: (notes: Note[]) => Note[]) {
     setBusy(true);
     try {
-      await AsyncStorage.setItem(key, JSON.stringify(items));
-      setNotes(items);
-      setDraft('');
-      setChain([]);
-      setIndex(0);
+      setNotes(await store.update(key, change));
+      keepDraft(key, emptyDraft);
+      setDraft(emptyDraft);
     } catch { Alert.alert('Could not save feedback'); }
     finally { setBusy(false); }
   }
@@ -68,6 +73,33 @@ function Stage({ html, frame, feedbackKey, feedbackTitle = 'Canvas feedback', fu
       await action();
       if (success) Alert.alert(success);
     } catch { Alert.alert('Could not send feedback'); }
+    finally { setBusy(false); }
+  }
+
+  async function post(sent: Note[], send: NonNullable<Props['onPost']>) {
+    setBusy(true);
+    try {
+      const saved = await store.post(key, sent, send);
+      if (saved) setNotes(saved);
+      Alert.alert('Feedback posted', saved ? undefined : 'This phone could not save that these notes were posted.');
+    } catch { Alert.alert('Could not send feedback'); }
+    finally { setBusy(false); }
+  }
+
+  async function confirmPost(send: NonNullable<Props['onPost']>) {
+    setBusy(true);
+    try {
+      const saved = await store.load(key);
+      setNotes(saved);
+      if (!saved.length) return;
+      const next = notesToPost(saved);
+      const text = feedbackText(feedbackTitle, next.notes);
+      Alert.alert(next.again ? 'Post these notes again?' : 'Post feedback to GitHub?',
+        next.again ? 'These exact notes are already posted to GitHub. Posting again adds a second copy.\n\n' + text : text, [
+          { text: 'Cancel', style: 'cancel' },
+          { text: next.again ? 'Post a second copy' : 'Post', onPress: () => void post(next.notes, send) },
+        ]);
+    } catch { Alert.alert('Could not load saved feedback'); }
     finally { setBusy(false); }
   }
 
@@ -108,17 +140,15 @@ function Stage({ html, frame, feedbackKey, feedbackTitle = 'Canvas feedback', fu
         onMessage={event => {
           const result = stageMessage(event.nativeEvent.data);
           if (result?.kind === 'zoom') setScale(result.scale);
-          if (result?.kind === 'hit' && selecting && !busy && !list && !draft) {
-            setChain(result.items);
-            setIndex(0);
-          }
+          if (result?.kind === 'hit' && selecting && !busy && !list && !typing)
+            setDraft({ ...emptyDraft, chain: result.items });
         }}
         style={{ flex: 1, backgroundColor: t.plane }} />
     </View>
     {!full && <View style={{ backgroundColor: t.surface, maxHeight: '50%' }}>
       <View><ScrollView horizontal keyboardShouldPersistTaps="handled">
-        {button(select ? 'Interact' : 'Select', () => { setSelect(!select); setList(false); }, !!draft)}
-        {button('Notes (' + (notes?.length ?? 0) + ')', () => setList(!list), !!draft)}
+        {button(select ? 'Interact' : 'Select', () => { setSelect(!select); setList(false); }, typing)}
+        {button('Notes (' + (notes?.length ?? 0) + ')', () => setList(!list), typing)}
         {button('−', () => zoom(0.8), false, 'Zoom out')}
         {button(Math.round(scale * 100) + '%', () => zoom(0), false, 'Fit to screen')}
         {button('+', () => zoom(1.25), false, 'Zoom in')}
@@ -128,35 +158,32 @@ function Stage({ html, frame, feedbackKey, feedbackTitle = 'Canvas feedback', fu
           <View style={{ flexDirection: 'row' }}>
             {button('Copy', () => void send(() => Clipboard.setStringAsync(message), 'Feedback copied'), busy)}
             {button('Share', () => void send(() => Share.share({ message })), busy)}
-            {onPost && button('Post', () => Alert.alert('Post feedback to GitHub?', message, [
-              { text: 'Cancel', style: 'cancel' },
-              { text: 'Post', onPress: () => void send(() => onPost(notes), 'Feedback posted') },
-            ]), busy)}
+            {onPost && button('Post', () => void confirmPost(onPost), busy)}
           </View>
           {notes.map((note, i) => <View key={i} style={{ flexDirection: 'row', alignItems: 'center' }}>
             <Pressable style={{ flex: 1, padding: 10 }} onPress={() => {
-              setSelect(true); setList(false); setChain([note]); setIndex(0);
+              setSelect(true); setList(false); setDraft(editDraft(note));
             }}>
-              <Text style={{ color: t.textMuted }}>{note.name}</Text>
+              <Text style={{ color: t.textMuted }}>{note.name}{isPosted(note) ? ' · Posted to GitHub' : ''}</Text>
               <Text style={{ color: t.textPrimary }}>{note.text}</Text>
             </Pressable>
             {button('Delete', () => Alert.alert('Delete note?', note.text, [
               { text: 'Cancel', style: 'cancel' },
-              { text: 'Delete', style: 'destructive', onPress: () => void persist(notes.filter((_, j) => j !== i)) },
+              { text: 'Delete', style: 'destructive', onPress: () => void persist(items => removeNote(items, note)) },
             ]), busy)}
           </View>)}
         </>}
       </ScrollView> : selecting && <View style={{ paddingHorizontal: 8 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <Text numberOfLines={1} style={{ flex: 1, color: t.textPrimary }}>{current?.name ?? 'Tap an element'}</Text>
-          {button('Parent', () => setIndex(index + 1), index + 1 >= chain.length)}
-          {button('Child', () => setIndex(index - 1), index === 0)}
+          {button('Parent', () => setDraft({ ...draft, index: index + 1 }), index + 1 >= chain.length)}
+          {button('Child', () => setDraft({ ...draft, index: index - 1 }), index === 0)}
         </View>
         {current && <View style={{ flexDirection: 'row' }}>
-          <TextInput accessibilityLabel="Feedback" value={draft} onChangeText={setDraft} maxLength={2000}
+          <TextInput accessibilityLabel="Feedback" value={draft.text} onChangeText={text => setDraft({ ...draft, text })} maxLength={2000}
             editable={!busy} placeholder="Add a note" placeholderTextColor={t.textMuted} style={{ flex: 1, color: t.textPrimary }} />
-          {button('Save', () => { if (notes) void persist([...notes, { ...current, text: draft.trim() }]); },
-            busy || !notes || !draft.trim())}
+          {button('Save', () => void persist(items => saveDraft(items, draft)),
+            busy || !notes || !draft.text.trim())}
         </View>}
       </View>}
     </View>}
