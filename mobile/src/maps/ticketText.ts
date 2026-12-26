@@ -375,9 +375,48 @@ export function ticketText(source: string): { blocks: Block[]; images: TicketIma
     } else if (tag.name === 'img' && tag.raw.includes('\n') && !tag.raw.includes('\n\n') && attribute(tag.raw, 'src')) longImages.push(tag);
   }
 
+  // Both remember the last answer, so asking again from further along the same line costs nothing.
+  let lineFrom = 0;
+  let lineTo = -1;
   const lineEnd = (at: number) => {
-    const end = body.indexOf('\n', at);
-    return end < 0 ? body.length : end;
+    if (at < lineFrom || at > lineTo) {
+      const end = body.indexOf('\n', at);
+      lineFrom = at;
+      lineTo = end < 0 ? body.length : end;
+    }
+    return lineTo;
+  };
+  const marks = /`|<table\b/gi;
+  let mark = marks.exec(body);
+  /** The first table from `at` that starts before `end` and outside inline code. */
+  const nextTable = (at: number, end: number): { start: number; end: number } | null => {
+    if (cellsLeft < TABLE_COST) return null;
+    for (let from = at; ; ) {
+      if (mark && mark.index < from) {
+        marks.lastIndex = from;
+        mark = marks.exec(body);
+      }
+      if (!mark || mark.index >= end) return null;
+      const start = mark.index;
+      if (mark[0] !== '`') {
+        const close = tableEnds.get(start);
+        return close === undefined ? null : { start, end: close };
+      }
+      const close = body.indexOf('`', start + 1);
+      from = close >= 0 && close < end ? close + 1 : start + 1;
+    }
+  };
+  const drawTable = (html: string) => {
+    const table = htmlRows(html, cellsLeft - TABLE_COST);
+    if (!table) {
+      for (const row of html.split('\n')) blocks.push({ kind: 'text', text: row });
+      return;
+    }
+    cellsLeft -= TABLE_COST + table.rows.length * (table.rows[0]?.length ?? 0);
+    if (!table.rows.length) return;
+    if (table.caption) blocks.push({ kind: 'text', text: table.caption });
+    const cells = table.rows.map((row) => row.map((cell) => pieces(cell, htmlText)));
+    blocks.push({ kind: 'table', head: table.header ? (cells.shift() ?? null) : null, rows: cells });
   };
   let fence = '';
   let nextImage = 0;
@@ -397,22 +436,20 @@ export function ticketText(source: string): { blocks: Block[]; images: TicketIma
       continue;
     }
 
-    const start = at + text.replace(/`[^`]*`/g, (code) => ' '.repeat(code.length)).search(/<table\b/i);
-    const tableEnd = start >= at ? tableEnds.get(start) : undefined;
-    if (tableEnd !== undefined) {
-      if (body.slice(at, start).trim()) line(body.slice(at, start));
-      const html = body.slice(start, tableEnd);
-      const table = htmlRows(html, cellsLeft - TABLE_COST);
-      if (!table) for (const row of html.split('\n')) blocks.push({ kind: 'text', text: row });
-      else if (table.rows.length) {
-        if (table.caption) blocks.push({ kind: 'text', text: table.caption });
-        const cells = table.rows.map((row) => row.map((cell) => pieces(cell, htmlText)));
-        cellsLeft -= TABLE_COST + cells.length * (cells[0]?.length ?? 0);
-        blocks.push({ kind: 'table', head: table.header ? (cells.shift() ?? null) : null, rows: cells });
+    // Always forward from the end of the last table: a line can hold thousands of them.
+    const from = at;
+    for (let table = nextTable(at, end); table; table = nextTable(at, end)) {
+      if (body.slice(at, table.start).trim()) line(body.slice(at, table.start));
+      drawTable(body.slice(table.start, table.end));
+      at = table.end;
+      end = lineEnd(at);
+    }
+    if (at > from) {
+      text = body.slice(at, end);
+      if (!text.trim()) {
+        at = end + 1;
+        continue;
       }
-      end = lineEnd(tableEnd);
-      at = body.slice(tableEnd, end).trim() ? tableEnd : end + 1;
-      continue;
     }
 
     const under = text.includes('|') && end < body.length ? columns(body.slice(end + 1, lineEnd(end + 1))) : 0;

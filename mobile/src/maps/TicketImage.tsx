@@ -7,7 +7,7 @@ import { Icon } from '../auth/Icon';
 import { useBrowse } from './BrowseProvider';
 import { openExternal, styles, useTheme } from './components';
 import type { MobileGithub } from './github';
-import { saveTicketImage } from './ticketImageFiles';
+import { ticketImageSaver } from './ticketImageFiles';
 import { imagePage, TicketImages } from './ticketImages';
 import type { TicketImage as Picture } from './ticketText';
 import { fit, FITTED, limit, zoomAt } from './zoom';
@@ -18,7 +18,7 @@ function useLoader(): TicketImages {
   const { api, session } = useBrowse();
   let loader = loaders.get(api);
   if (!loader) {
-    loader = new TicketImages(api, (url) => saveTicketImage(session.login, url));
+    loader = new TicketImages(api, ticketImageSaver(session.login));
     loaders.set(api, loader);
   }
   return loader;

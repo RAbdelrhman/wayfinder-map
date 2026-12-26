@@ -84,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const retryLoad = useCallback(() => dispatch({ type: 'retryLoad' }), []);
   const rejectSession = useCallback((session: Session) => {
     if (stateRef.current.phase !== 'signedIn' || stateRef.current.session !== session) return;
+    removeTicketImages();
     dispatch({ type: 'rejectedSession', session });
     void sessionStore.reject(held.current?.keeper.session() ?? session).catch(() => {
       // Keep reconnect visible. An inaccessible keychain must never clear a later sign-in.
@@ -144,11 +145,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     attempt.current?.abort();
     await sessionStore.clear();
-    try {
-      removeTicketImages();
-    } catch {
-      // The next start of the app clears them; it must not hold up signing out.
-    }
+    removeTicketImages();
     dispatch({ type: 'signOut' });
   }, []);
 

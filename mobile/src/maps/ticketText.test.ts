@@ -52,6 +52,15 @@ describe('tables', () => {
     expect(blocks[1]).toEqual({ kind: 'table', head: [['Name'], ['See']], rows: [[['a | b'], ['[doc](https://x.dev)']], [['only'], []], [['x'], ['y']]] });
   });
 
+  it('reads several tables on one line, and pairs backticks only within the text around them', () => {
+    const one = (cell: string) => `<table><tr><td>${cell}</td></tr></table>`;
+    const drawn = (body: string) => ticketText(body).blocks.map((block) => (block.kind === 'table' ? block.rows : 'text' in block ? block.text : block.kind));
+    expect(drawn(`a ${one('b')} c ${one('d')} e\nf`)).toEqual(['a ', [[['b']]], ' c ', [[['d']]], ' e', 'f']);
+    expect(drawn(`${one('a ` b')}${one('c')} \``)).toEqual([[[['a ` b']]], [[['c']]], ' `']);
+    expect(drawn(`${one('a\n')}\`${one('b')}\` ${one('c')}`)).toEqual([[[['a']]], `\`${one('b')}\` `, [[['c']]]]);
+    expect(drawn(`${one('a')} b | c\n|---|---|\n| d | e |`)).toEqual([[[['a']]], [[['d'], ['e']]]]);
+  });
+
   it('puts images inside cells', () => {
     expect(table('| Light | Dark |\n|---|---|\n| ![l](https://x.dev/l.png) | see <img src="https://x.dev/d.png" alt="d"> |')?.rows)
       .toEqual([[[image('https://x.dev/l.png', 'l')], ['see', image('https://x.dev/d.png', 'd', 1)]]]);
@@ -88,7 +97,24 @@ describe('hostile text', () => {
   const inCell = (part: string) => `<table><tr><td>${fill(part)}</td></tr></table>`;
   const runs = Array.from({ length: 350 }, (_, n) => '`'.repeat(n + 1)).join(' ');
 
-  // Processor time, best of three: a busy machine does not count against it. Text that is rescanned took 2 to 30 seconds.
+  // Processor time, best of three: a busy machine does not count against it. Text that is rescanned took 1 to 30 seconds.
+  const spent = (body: string) => Math.min(...[1, 2, 3].map(() => {
+    const before = process.cpuUsage();
+    cellsIn(body);
+    const { user, system } = process.cpuUsage(before);
+    return (user + system) / 1_000;
+  }));
+
+  it.each([
+    '`<table></table>', '`<table></table>` ', '<table></table>', '<table></table> x ', '<table><caption>a</caption></table>`', '<table><tr><td>a</table>`',
+    '<table></table>![a](b)<!-- c -->', '<table></table><img src=a><!--', '`a` <table>', '</table>`<table>',
+  ])('reads one line of %j in time that grows with its length', (part) => {
+    const [small, large] = [spent(fill(part, SIZE / 4)), spent(fill(part))];
+    expect(large).toBeLessThan(1_000);
+    // Four times the text: about 4 when read once, about 16 when rescanned. Below 15 ms the clock is too coarse to say.
+    expect(large / Math.max(small, 15)).toBeLessThan(10);
+  });
+
   it.each([
     ...['![', '[![', '![a](', '![\\', '<img\n', '<img ', '<img "', '<a ', '<a><img ', '<table>\n', '<table ', '<caption ', '<!--', '<p ', '<p><div><b>', '`` ` ', ' ', '\n']
       .map((part) => [JSON.stringify(part), fill(part)]),
@@ -99,13 +125,7 @@ describe('hostile text', () => {
     ['a table of short rows', grid(1_000, 30_000)],
     ['spanning cells', `<table>${fill('<tr><td colspan=20>')}</table>`],
   ] as [string, string][])('reads %s in one pass', (_name, body) => {
-    const spent = Math.min(...[1, 2, 3].map(() => {
-      const before = process.cpuUsage();
-      cellsIn(body);
-      const { user, system } = process.cpuUsage(before);
-      return (user + system) / 1_000;
-    }));
-    expect(spent).toBeLessThan(1_000);
+    expect(spent(body)).toBeLessThan(1_000);
   });
 
   it.each([
@@ -128,6 +148,12 @@ describe('hostile text', () => {
       expect(cells).toBeLessThanOrEqual(3_000);
     }
     expect(cellsIn(fill('![](a)')).images).toBe(100);
+  });
+
+  it('counts empty tables toward the limit', () => {
+    const { tables, blocks } = cellsIn(`${'<table></table>\n'.repeat(150)}a|b\n-|-\n`);
+    expect(tables).toBe(0);
+    expect(blocks.at(-2)).toEqual({ kind: 'text', text: '-|-' });
   });
 
   it('draws a large real table', () => {
