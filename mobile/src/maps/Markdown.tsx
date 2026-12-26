@@ -30,7 +30,7 @@ export const Markdown = memo(function Markdown({
   const inline = (text: string) =>
     text
       .split(
-        /(\[[^[\]]+\]\([^\s)]{1,2000}\)|https?:\/\/[^\s<>]+|\*\*[^*]+\*\*|`[^`]+`|#\d+)/g,
+        /(\[[^[\]]+\]\((?:[^\s)\]]|\](?!\())+\)|https?:\/\/[^\s<>]+|\*\*[^*]+\*\*|`[^`]+`|#\d+)/g,
       )
       .map((part, index) => {
         const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);

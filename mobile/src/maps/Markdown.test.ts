@@ -75,3 +75,15 @@ it('holds the first column of a wide table, fades until the end, and keeps cell 
   await act(async () => (link?.props.onPress as () => void)());
   expect(onIssue).toHaveBeenCalledWith(223);
 });
+
+it('draws unfinished links near GitHub’s size limit without rescanning them', async () => {
+  for (const part of ['[', '[a](']) {
+    const before = process.cpuUsage();
+    await draw(part.repeat(64_000 / part.length));
+    const { user, system } = process.cpuUsage(before);
+    expect((user + system) / 1_000).toBeLessThan(1_500);
+  }
+  await draw('[route](https://github.com/o/r/blob/main/app/[id]/page.tsx)');
+  const link = all('Text').find((node) => node.props.accessibilityRole === 'link');
+  expect(link?.props.children).toBe('route');
+});
