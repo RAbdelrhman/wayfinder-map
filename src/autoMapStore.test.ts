@@ -63,6 +63,14 @@ describe('AutoMapFileStore', () => {
     expect(await new AutoMapFileStore(path).load()).toEqual(state);
   });
 
+  it('keeps that one ticket is going first across a restart, and reads a wait saved before providers were listed', () => {
+    const { providers, ...before } = WAITING.wait!;
+    expect(providers).toEqual(['codex']);
+    expect(parseAutoMapState({ maps: [{ ...WAITING, wait: before }] }).maps[0]?.wait).toEqual(WAITING.wait);
+    const trying = { ...WAITING, setting: { ...WAITING.setting, enabled: true }, wait: null, trial: WAITING.wait };
+    expect(parseAutoMapState({ maps: [trying] }).maps[0]).toEqual(trying);
+  });
+
   it('never lets a slower process undo a newer change to a map, and keeps maps only the file has', async () => {
     const path = await pathInTemp();
     const [entry] = STATE.maps as [AutoMapEntry];

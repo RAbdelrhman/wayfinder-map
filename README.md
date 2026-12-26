@@ -329,7 +329,9 @@ read "auto map will start this".
 - The first usage-limit error stops the batch, notifies you, and turns the auto map off until you turn
   it back on. With **Resume after limits** on (under Auto map in the same menu, off by default, set per
   map) it waits instead and starts again when the limit resets. The map name, the topbar control and the
-  next cards say when. If the limit doesn't say when it resets, it checks every 30 minutes. The topbar
+  next cards say when. If the limit doesn't say when it resets, it checks every 30 minutes. One ticket goes
+  first, and the rest follow once it has worked for two minutes or claimed its ticket. Tickets the limit cut
+  off continue in the T3 Code threads they had, before anything new. The topbar
   control has **Resume now** and **Turn off auto map**. A batch you started yourself never resumes. The notice lands in the inbox and, in the desktop app, as an OS notification.
 - The server runs it, so it keeps starting tickets with no page open, for example with the desktop app
   hidden in the tray, and for every map that has it on. The setting, the cap, the tier-to-model

@@ -1041,6 +1041,84 @@ describe('AutoMapService', () => {
       expect(restarted.submits.map(({ body }) => body.tickets.map((entry) => entry.ticket))).toEqual([[11, 12]]);
     });
 
+    it('resumes with the stopped threads in front of what is next, and tells which provider is in doubt', async () => {
+      const threads = [{ ticket: 11, handOffId: 'h11', tier: 'hard' as const, model: SOL }];
+      const toContinue = vi.fn(async () => threads);
+      const h = await resumable({ toContinue });
+      h.map.current = mapOf([ticket(11, { state: 'claimed' }), ticket(12)]);
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.look('11:05');
+      expect(toContinue).toHaveBeenCalledWith('octo/one', h.map.current, ['codex']);
+      expect(h.submits[0]?.body.tickets).toMatchObject([{ ticket: 11, continues: 'h11', tier: 'hard', model: SOL }, { ticket: 12 }]);
+      expect(h.submits[0]?.body.tickets[1]).not.toHaveProperty('continues');
+      expect(h.service.view().maps[0]).toMatchObject({ enabled: true, trying: true, wait: null });
+    });
+
+    it('keeps waiting while T3 Code cannot be read, since nothing could continue', async () => {
+      let away = true;
+      const h = await resumable({ toContinue: async () => { if (away) throw new Error('offline'); return []; } });
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.look('11:05');
+      expect(h.wait()).not.toBeNull();
+      expect(h.submits).toEqual([]);
+      away = false;
+      await h.look('11:06');
+      expect(h.started()).toEqual([[11, 12]]);
+    });
+
+    it('announces a stop once however many checks fail, and drops the notice once the limit is gone', async () => {
+      const h = await resumable();
+      await h.service.usageStopped(limitedAt(null));
+      expect(h.service.view().notices).toHaveLength(1);
+      for (const time of ['10:40', '11:20', '12:00']) {
+        await h.look(time);
+        expect(h.service.view().maps[0]?.trying).toBe(true);
+        await h.service.usageStopped(limitedAt(null, { id: `b-${time}`, createdAt: at(time).toISOString() }));
+        expect(h.wait()).toMatchObject({ known: false });
+      }
+      expect(h.desktop).toHaveLength(1);
+      expect(h.service.view().notices).toHaveLength(1);
+      await h.look('12:40');
+      await h.service.trialPassed('octo/one', 5);
+      expect(h.service.view()).toMatchObject({ notices: [], maps: [{ enabled: true, trying: false, wait: null }] });
+    });
+
+    it('waits again after a restart while the first ticket was running, and is due at once', async () => {
+      const first = await resumable();
+      await first.service.usageStopped(limitedAt('1 hour'));
+      await first.look('11:05');
+      expect(first.service.view().maps[0]?.trying).toBe(true);
+      first.service.close();
+      const restarted = harness({ now: () => at('11:07'), store: first.store, loadMap: async () => mapOf([ticket(12)]) });
+      await restarted.service.init();
+      expect(restarted.service.view().maps[0]).toMatchObject({ enabled: false, trying: false, wait: { at: at('11:07').toISOString() } });
+      await restarted.service.checkWaits();
+      await settle(restarted);
+      expect(restarted.submits.map(({ body }) => body.tickets.map((entry) => entry.ticket))).toEqual([[12]]);
+    });
+
+    it('puts every map that shared the first ticket back to waiting when it hits the limit', async () => {
+      const h = await resumable();
+      await h.service.change('octo/one', 6, { op: 'enable', resumeAfterLimits: true });
+      await settle(h);
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.service.usageStopped(limitedAt('1 hour', { mapNumber: 6 }));
+      await h.look('11:05');
+      expect(h.service.view().maps.map((map) => map.trying)).toEqual([true, true]);
+      await h.service.usageStopped(limitedAt(null, { createdAt: at('11:05').toISOString() }));
+      expect(h.service.view().maps).toMatchObject([{ enabled: false, wait: { known: false } }, { enabled: false, wait: { known: false } }]);
+    });
+
+    it('sends the held tickets back when the map is turned off while the first one runs', async () => {
+      const onTrialEnd = vi.fn();
+      const h = await resumable({ onTrialEnd });
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.look('11:05');
+      await h.service.change('octo/one', 5, { op: 'disable' });
+      expect(onTrialEnd).toHaveBeenCalledExactlyOnceWith('octo/one', 5);
+      expect(h.service.view().maps[0]).toMatchObject({ enabled: false, trying: false, wait: null });
+    });
+
     it('looks at the clock by itself, and stops looking once closed', async () => {
       const h = await resumable({ waitCheckMs: 5 });
       await h.service.usageStopped(limitedAt('1 hour'));

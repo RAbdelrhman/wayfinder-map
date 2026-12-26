@@ -284,6 +284,11 @@ describe('helpers', () => {
       expect(isUsageLimitError(message)).toBe(true);
     }
     expect(isUsageLimitError('Cannot find module')).toBe(false);
+    // These fill up one conversation or one answer, so waiting never lifts them.
+    for (const message of ["You've hit your context window limit", 'You hit your output token limit', 'Context limit reached', 'Output token limit exceeded', 'Maximum tokens limit reached']) {
+      expect(isUsageLimitError(message), message).toBe(false);
+    }
+    expect(isUsageLimitError('Usage limit reached before the context window limit')).toBe(true);
     expect(isUsageLimitError(null)).toBe(false);
   });
 

@@ -114,9 +114,9 @@ A queued Auto ticket keeps the model picked at confirm for its first minute. The
 An auto map waiting for a usage limit ([parallel hand-offs](parallel-hand-offs.md#resume-after-limits)) uses the readings from #184 in two places, for the default Codex and Claude Code instances only:
 
 - **No reset time in the error.** If the provider's reading is `limited` and names a reset time, the map waits for that instead of checking every 30 minutes. Codex's error often says only "once the limit resets", while its reading has the time.
-- **Before resuming by itself.** If the provider still reads `limited`, nothing starts, and the wait moves to the reading's reset time or 30 minutes on. No reading, or an `available` one, lets it resume. **Resume now** skips this check.
+- **Before resuming by itself.** If the provider still reads `limited`, nothing starts, and the wait moves to the reading's reset time or 30 minutes on. No reading, or an `available` one, lets it resume with one ticket first. **Resume now** skips this check, but still sends one ticket first.
 
-The 30-minute rule for usage-limit errors above is not used here, since it would only repeat the error the map already stopped on. The saved wait holds the provider instance and a time, never the provider's words.
+The 30-minute rule for usage-limit errors above is not used here, since it would only repeat the error the map already stopped on. The saved wait holds the provider instances and a time, never the provider's words. A full context window or an output token limit is about one conversation, not the account, so it stops no map.
 
 ## Calibration readiness audit (#173)
 

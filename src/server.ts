@@ -187,6 +187,8 @@ export interface ServeOptions {
   autoMapStore?: AutoMapStateStore;
   /** How long the auto map waits to gather a map's tickets that became next into one batch. Tests shorten it. */
   autoMapBatchMs?: number;
+  /** How often a map waiting for a usage limit looks at the clock. Tests shorten it. */
+  autoMapWaitCheckMs?: number;
   /** How often Start next looks for a free slot and a usage-limit error. Tests shorten it. */
   startNextIntervalMs?: number;
   /** How long posting canvas notes waits on T3 Code for the thread an issue is linked to. Tests shorten it. */
@@ -338,6 +340,7 @@ export async function startServer({
   mapWatchStore,
   autoMapStore,
   autoMapBatchMs,
+  autoMapWaitCheckMs,
   startNextIntervalMs,
   linkedThreadDeadlineMs = 2_000,
   destinationReadMs = DESTINATION_READ_MS,
@@ -975,6 +978,7 @@ export async function startServer({
     notificationOn: async (kind) => (await notificationSettings.get())[kind],
     ...(onDesktopNotification === undefined ? {} : { desktop: onDesktopNotification }),
     ...(autoMapBatchMs === undefined ? {} : { batchMs: autoMapBatchMs }),
+    ...(autoMapWaitCheckMs === undefined ? {} : { waitCheckMs: autoMapWaitCheckMs }),
     archived: archivedNow,
     usageReading: (instanceId) => usageReadings.read(instanceId),
     handledByHand: (forRepo, mapNumber) => startNext.handledByHand(forRepo, mapNumber),

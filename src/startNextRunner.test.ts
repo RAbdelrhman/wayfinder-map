@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { parseUsageLimit, StartNextRunner } from './startNextRunner.js';
 import type { Repick } from './autoRepick.js';
-import type { Batch, BatchItem, BatchRequestItem, StartOutcome } from './startNextRunner.js';
+import type { Batch, BatchItem, BatchRequestItem, RunnerDeps, StartOutcome, TrialRun } from './startNextRunner.js';
 
 function item(ticketNumber: number, extra: Partial<BatchRequestItem> = {}): BatchRequestItem {
   return { ticketNumber, title: `Ticket ${String(ticketNumber)}`, tier: 'mid', model: null, ...extra };
@@ -533,8 +533,237 @@ describe('usage limit text', () => {
       message: "You've hit your 5-hour limit · resets 5:50pm (America/New_York) · out of usage credits",
       resetsAt: '5:50pm (America/New_York)',
     });
+    expect(parseUsageLimit("You've hit your limit · resets 5:50 p.m. (America/New_York)").resetsAt).toBe('5:50 p.m. (America/New_York)');
+    expect(parseUsageLimit('Usage limit reached. Resets at 4 p.m. More words.').resetsAt).toMatch(/^4 p\.m\.?/);
     expect(parseUsageLimit('Rate limit reached. Try again in 2 hours 5 minutes.').resetsAt).toBe('2 hours 5 minutes');
     expect(parseUsageLimit('Codex usage limit reached. Send the message again once the limit resets.').resetsAt).toBeNull();
     expect(parseUsageLimit('Quota exceeded')).toEqual({ message: 'Quota exceeded', resetsAt: null });
+  });
+});
+
+describe('StartNextRunner after a usage limit', () => {
+  const SOL = { instanceId: 'codex', model: 'gpt-5.6-sol' };
+  const OPUS = { instanceId: 'claudeAgent', model: 'claude-opus-4-8' };
+  const LIMIT = 'Usage limit reached';
+
+  /** A machine where threads really hold slots, and the test says what each one does. */
+  function trials(extra: Partial<RunnerDeps> = {}) {
+    const clock = { now: Date.parse('2026-10-01T10:00:00.000Z') };
+    const started: string[] = [];
+    const runs = new Map<string, TrialRun | null>();
+    const errors = new Map<string, string>();
+    const outcomes = new Map<number, StartOutcome>();
+    const usageStops: Batch[] = [];
+    const passed: string[] = [];
+    const runner = new StartNextRunner({
+      intervalMs: 1_000_000,
+      now: () => new Date(clock.now),
+      running: async () => [...runs.values()].filter((run) => run !== null && ['starting', 'running', 'waiting'].includes(run.status)).length,
+      lastErrors: async (ids) => new Map(ids.flatMap((id) => (errors.has(id) ? [[id, errors.get(id) ?? ''] as const] : []))),
+      startTicket: async ({ mapNumber, item: requested }) => {
+        const outcome = outcomes.get(requested.ticketNumber);
+        if (outcome !== undefined) return outcome;
+        const handOffId = `${String(mapNumber)}/${String(requested.ticketNumber)}`;
+        started.push(handOffId);
+        runs.set(handOffId, { status: 'running', claimed: false });
+        return { kind: 'started', handOffId };
+      },
+      trialRun: async ({ handOffId }) => runs.get(handOffId) ?? null,
+      onTrialPassed: (repo, mapNumber) => passed.push(`${repo}#${String(mapNumber)}`),
+      onUsageStop: (batch) => usageStops.push(batch),
+      ...extra,
+    });
+    runners.push(runner);
+    const auto = (mapNumber: number, items: BatchRequestItem[], cap = 4): Batch => runner.submit({ repo: 'o/r', mapNumber, cap, auto: true, items });
+    /** Passes the time in steps the runner would tick at. */
+    const wait = async (seconds: number, step = 5): Promise<void> => {
+      for (let gone = 0; gone < seconds; gone += step) {
+        clock.now += step * 1000;
+        await runner.tick();
+      }
+    };
+    const fail = (id: string, error = LIMIT): void => {
+      errors.set(id, error);
+      runs.set(id, { status: 'failed', claimed: false });
+    };
+    return { runner, clock, started, runs, errors, outcomes, usageStops, passed, auto, wait, fail };
+  }
+
+  const solItem = (ticketNumber: number, extra: Partial<BatchRequestItem> = {}): BatchRequestItem => item(ticketNumber, { model: SOL, ...extra });
+
+  it('sends one ticket ahead and starts the rest once it has worked for two minutes', async () => {
+    const h = trials();
+    h.runner.beginTrial('o/r', 5, 'codex');
+    h.auto(5, [solItem(1), solItem(2), solItem(3)]);
+    await h.runner.tick();
+    expect(h.runner.snapshot()[0]?.trial).toBe('trying');
+    // A ticket that becomes next meanwhile waits as well.
+    h.auto(5, [solItem(4)]);
+    await h.wait(115);
+    expect(h.started).toEqual(['5/1']);
+    expect(h.passed).toEqual([]);
+    await h.wait(10);
+    expect(h.started).toEqual(['5/1', '5/2', '5/3', '5/4']);
+    expect(h.passed).toEqual(['o/r#5']);
+    expect(h.runner.snapshot().map((batch) => batch.trial)).toEqual(['passed', 'passed']);
+  });
+
+  it('starts the rest as soon as the first ticket is claimed, unless its thread was continued', async () => {
+    const h = trials();
+    h.runner.beginTrial('o/r', 5, 'codex');
+    h.auto(5, [solItem(1), solItem(2)]);
+    await h.runner.tick();
+    h.runs.set('5/1', { status: 'running', claimed: true });
+    await h.wait(5);
+    expect(h.started).toEqual(['5/1', '5/2']);
+
+    const continued = trials();
+    continued.runner.beginTrial('o/r', 5, 'codex');
+    continued.auto(5, [solItem(1, { continues: 'old' }), solItem(2)]);
+    await continued.runner.tick();
+    continued.runs.set('5/1', { status: 'running', claimed: true });
+    await continued.wait(110);
+    expect(continued.started).toEqual(['5/1']);
+    await continued.wait(20);
+    expect(continued.started).toEqual(['5/1', '5/2']);
+  });
+
+  it('sends everything back when the first ticket hits the limit, and reports one stop', async () => {
+    const h = trials();
+    h.runner.beginTrial('o/r', 5, 'codex');
+    h.auto(5, [solItem(1), solItem(2)]);
+    await h.runner.tick();
+    h.auto(5, [solItem(3)]);
+    await h.wait(60);
+    h.fail('5/1');
+    await h.wait(300);
+    expect(h.started).toEqual(['5/1']);
+    expect(h.usageStops).toHaveLength(1);
+    expect(h.usageStops[0]).toMatchObject({ mapNumber: 5, stop: { kind: 'usage-limit', ticketNumber: 1 } });
+    expect(h.runner.snapshot().map((batch) => [batch.status, batch.items.map((entry) => entry.status)])).toEqual([
+      ['stopped', ['back-to-next']],
+      ['stopped', ['started', 'back-to-next']],
+    ]);
+    expect(h.passed).toEqual([]);
+  });
+
+  it('tries one ticket at each check through a night of failures', async () => {
+    const h = trials();
+    for (let check = 0; check < 16; check += 1) {
+      h.runner.beginTrial('o/r', 5, 'codex');
+      h.auto(5, [1, 2, 3, 4].map((number) => solItem(number)));
+      await h.runner.tick();
+      expect(h.started).toHaveLength(check + 1);
+      h.fail('5/1');
+      await h.wait(5);
+      h.errors.clear();
+    }
+    expect(h.usageStops).toHaveLength(16);
+  });
+
+  it('tries the next ticket when the first one fails for another reason or cannot start', async () => {
+    const h = trials();
+    h.outcomes.set(1, { kind: 'failed', reason: 'Its thread did not take the message (gone).' });
+    h.runner.beginTrial('o/r', 5, 'codex');
+    h.auto(5, [solItem(1, { continues: 'old' }), solItem(2), solItem(3)]);
+    await h.runner.tick();
+    expect(h.started).toEqual(['5/2']);
+    h.fail('5/2', 'The model crashed');
+    await h.wait(5);
+    expect(h.started).toEqual(['5/2', '5/3']);
+    expect(h.usageStops).toEqual([]);
+  });
+
+  it('shares one trial between maps that waited on the same provider', async () => {
+    const h = trials();
+    for (const mapNumber of [5, 6]) h.runner.beginTrial('o/r', mapNumber, 'codex');
+    h.runner.beginTrial('o/r', 7, 'claudeAgent');
+    h.auto(5, [solItem(1), solItem(2)]);
+    h.auto(6, [solItem(11), solItem(12)]);
+    h.auto(7, [item(21, { model: OPUS })]);
+    await h.wait(30);
+    expect(h.started).toEqual(['5/1', '7/21']);
+    expect(h.runner.snapshot().find((batch) => batch.mapNumber === 6)?.items[0]?.reason).toBe('Waits for #1 on map #5');
+    h.fail('5/1');
+    await h.wait(300);
+    expect(h.started).toEqual(['5/1', '7/21']);
+    expect(h.usageStops).toHaveLength(1);
+    // The other map's stop names no ticket of its own.
+    expect(h.runner.snapshot().find((batch) => batch.mapNumber === 6)).toMatchObject({ status: 'stopped', stop: { kind: 'usage-limit', ticketNumber: 0 } });
+    expect(h.passed).toEqual(['o/r#7']);
+  });
+
+  it('starts every map that shared the trial once it passes, within the cap', async () => {
+    const h = trials();
+    for (const mapNumber of [5, 6]) h.runner.beginTrial('o/r', mapNumber, 'codex');
+    h.auto(5, [solItem(1), solItem(2)], 3);
+    h.auto(6, [solItem(11), solItem(12)], 3);
+    await h.wait(130);
+    expect(h.started).toEqual(['5/1', '5/2', '6/11']);
+    expect(h.passed).toEqual(['o/r#5', 'o/r#6']);
+  });
+
+  it('continues stopped threads before new tickets, even ones that hold up more work', async () => {
+    const h = trials({ startOrder: () => [9, 1, 2] });
+    h.runner.beginTrial('o/r', 5, 'codex');
+    h.auto(5, [solItem(9)], 1);
+    h.auto(5, [solItem(1, { continues: 'a' }), solItem(2, { continues: 'b' })], 1);
+    await h.wait(130);
+    h.runs.set('5/1', { status: 'finished', claimed: true });
+    await h.wait(5);
+    h.runs.set('5/2', { status: 'finished', claimed: true });
+    await h.wait(5);
+    expect(h.started).toEqual(['5/1', '5/2', '5/9']);
+  });
+
+  it('counts only time it saw the ticket work, not a sleep or T3 Code being away', async () => {
+    const h = trials();
+    h.runner.beginTrial('o/r', 5, 'codex');
+    h.auto(5, [solItem(1), solItem(2)]);
+    await h.runner.tick();
+    await h.wait(5);
+    // The computer slept for an hour.
+    h.clock.now += 3_600_000;
+    await h.wait(60);
+    expect(h.started).toEqual(['5/1']);
+    h.runs.set('5/1', null);
+    await h.wait(600);
+    expect(h.started).toEqual(['5/1']);
+    h.runs.set('5/1', { status: 'running', claimed: false });
+    await h.wait(130);
+    expect(h.started).toEqual(['5/1', '5/2']);
+  });
+
+  it('sends the held tickets back when the map is turned off during the trial', async () => {
+    const h = trials();
+    h.runner.beginTrial('o/r', 5, 'codex');
+    h.auto(5, [solItem(1), solItem(2)]);
+    await h.runner.tick();
+    h.runner.endTrial('o/r', 5);
+    await h.wait(300);
+    expect(h.started).toEqual(['5/1']);
+    expect(h.runner.snapshot()[0]).toMatchObject({ status: 'stopped', stop: { kind: 'user' } });
+  });
+
+  it('leaves a batch the user confirmed out of the trial', async () => {
+    const h = trials();
+    h.runner.beginTrial('o/r', 5, 'codex');
+    h.runner.submit({ repo: 'o/r', mapNumber: 5, cap: 4, items: [solItem(1), solItem(2)] });
+    await h.runner.tick();
+    expect(h.started).toEqual(['5/1', '5/2']);
+  });
+
+  it('tells the map it runs again when nothing was left to try', async () => {
+    const h = trials();
+    h.outcomes.set(1, { kind: 'skipped', reason: 'Its thread has finished.' });
+    h.runner.beginTrial('o/r', 5, 'codex');
+    h.auto(5, [solItem(1, { continues: 'old' })]);
+    await h.runner.tick();
+    await h.wait(5);
+    expect(h.passed).toEqual(['o/r#5']);
+    // What becomes next later is still the first proof, so it goes alone.
+    h.auto(5, [solItem(2), solItem(3)]);
+    await h.wait(5);
+    expect(h.started).toEqual(['5/2']);
   });
 });

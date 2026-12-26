@@ -136,6 +136,24 @@ describe('AutoMapClient', () => {
       expect(h.client.wait('octo/one', 5)).toBeNull();
     });
 
+    it('says it resumed only once the first ticket showed the limit is gone', async () => {
+      const running: number[][] = [];
+      const h = harness({ running: (maps) => running.push(maps.map((map) => map.mapNumber)) });
+      const waiting = view([entry({ enabled: false, resumeAfterLimits: true, wait: WAIT })]);
+      const trying = view([entry({ resumeAfterLimits: true, trying: true })]);
+      for (const answer of [waiting, trying, waiting, trying]) {
+        h.server.view = answer;
+        await h.client.refresh();
+      }
+      expect(h.resumed).toEqual([]);
+      expect(running).toEqual([]);
+      h.server.view = view([entry({ resumeAfterLimits: true })]);
+      await h.client.refresh();
+      await h.client.refresh();
+      expect(h.resumed).toEqual([[5]]);
+      expect(running).toEqual([[5], [5]]);
+    });
+
     it('asks the server to resume, and keeps showing the wait until it has', async () => {
       const h = harness();
       h.server.view = view([entry({ enabled: false, resumeAfterLimits: true, wait: WAIT })]);

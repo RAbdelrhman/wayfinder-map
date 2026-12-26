@@ -1465,3 +1465,72 @@ describe('HandOffTracker', () => {
     }
   });
 });
+
+describe('continuing a thread after a usage limit', () => {
+  const origin = 'http://127.0.0.1:3773';
+  const SOL = { instanceId: 'codex', model: 'gpt-5.6-sol' };
+  const failed = (runId: string) => ({ id: 'thread-1', status: 'failed', pendingRuntimeRequest: null, latestRunId: runId, lastErrorClass: 'usage_limit', lastError: 'Try later.' });
+
+  async function stopped(filePath: string | null = null) {
+    const clock = { now: Date.parse('2026-10-01T12:00:00.000Z') };
+    const store = new HandOffStore({ filePath, now: () => new Date(clock.now) });
+    const { id } = await store.record({ ...input, autoMap: { model: SOL } });
+    const see = (thread: Record<string, unknown>) => store.applySnapshot('env-1', origin, { threads: [thread] });
+    await see(failed('run-1'));
+    const now = async () => (await store.list())[0];
+    return { clock, store, id, see, now };
+  }
+
+  it('shows it starting while T3 Code still reports the old failure, then follows the new run', async () => {
+    const h = await stopped();
+    expect(await h.now()).toMatchObject({ status: 'failed', lastError: USAGE_LIMIT_LABEL, runId: 'run-1' });
+    await h.store.markContinued(h.id);
+    await h.see(failed('run-1'));
+    expect(await h.now()).toMatchObject({ status: 'starting', lastError: null, terminalAt: null, continued: { runId: 'run-1' } });
+    await h.see({ id: 'thread-1', status: 'running', pendingRuntimeRequest: null, latestRunId: 'run-2' });
+    expect(await h.now()).toMatchObject({ status: 'running', runId: 'run-2' });
+    await h.see({ id: 'thread-1', status: 'completed', pendingRuntimeRequest: null, latestRunId: 'run-2', settledAt: '2026-10-01T12:30:00.000Z' });
+    expect(await h.now()).toMatchObject({ status: 'finished' });
+  });
+
+  it('takes a failure of the new run at once, and the old one again after two minutes', async () => {
+    const again = await stopped();
+    await again.store.markContinued(again.id);
+    await again.see(failed('run-2'));
+    expect(await again.now()).toMatchObject({ status: 'failed', lastError: USAGE_LIMIT_LABEL, runId: 'run-2' });
+    const never = await stopped();
+    await never.store.markContinued(never.id);
+    never.clock.now += 121_000;
+    await never.see(failed('run-1'));
+    expect(await never.now()).toMatchObject({ status: 'failed' });
+  });
+
+  it('keeps who started it and the failed run across a restart, and drops what is odd', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'wayfinder-continue-'));
+    try {
+      const filePath = join(directory, 'hand-offs.json');
+      const h = await stopped(filePath);
+      await h.store.markContinued(h.id);
+      const reload = async () => (await new HandOffStore({ filePath, now: () => new Date(h.clock.now) }).list())[0];
+      expect(await reload()).toMatchObject({ autoMap: { model: SOL }, runId: 'run-1', continued: { runId: 'run-1' } });
+      const saved = JSON.parse(await readFile(filePath, 'utf8')) as { records: object[] };
+      saved.records[0] = { ...saved.records[0], autoMap: { model: 'odd' }, runId: 3, continued: { at: 'soon' } };
+      await writeFile(filePath, JSON.stringify(saved), 'utf8');
+      const odd = await reload();
+      expect(odd?.autoMap).toEqual({ model: null });
+      expect(odd?.runId).toBeUndefined();
+      expect(odd?.continued).toBeUndefined();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('tells the runner about a limit T3 Code classed as one, whatever the words', async () => {
+    const h = await stopped();
+    const tracker = new HandOffTracker(h.store, null);
+    expect(await tracker.lastErrors([h.id])).toEqual(new Map([[h.id, USAGE_LIMIT_LABEL]]));
+    // Without T3 Code nothing is known about its threads.
+    expect(await tracker.observed()).toBeNull();
+    tracker.close();
+  });
+});

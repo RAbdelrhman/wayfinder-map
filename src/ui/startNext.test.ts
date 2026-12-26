@@ -13,6 +13,7 @@ import {
   handOffCap,
   mapStartPlan,
   proposalFor,
+  resumedWords,
   saveHandOffCap,
   startRequestEntry,
   startDialogHtml,
@@ -293,7 +294,38 @@ describe('batch progress', () => {
     const unknown = { ...wait, known: false };
     expect(waitTriggerLabel(unknown, now)).toBe(`Next check ${time}`);
     // After a restart the server no longer has the batch.
-    expect(waitPanelHtml(null, unknown, now)).toContain(`Auto map checks every 30 minutes. Next check ${time}.`);
+    expect(waitPanelHtml(null, unknown, now)).toContain(`Reset time unknown. Auto map checks every 30 minutes. Next check ${time}.`);
+  });
+
+  it('says which ticket goes first after a limit, then what continued, started and could not', () => {
+    const continued = (number: number, status: BatchItem['status'], extra: Partial<BatchItem> = {}): BatchItem => item(number, status, { continues: `old-${String(number)}`, ...extra });
+    const trying = batch([continued(1, 'started', { handOffId: 'hand-off-1' }), continued(2, 'queued'), item(3, 'queued')], { auto: true, trial: 'trying' });
+    expect(batchPanelHtml(batchView(trying, [handOff(1)]))).toContain('<b>Checking the limit.</b></span><span>#1 goes first, to see whether the usage limit has reset. The rest wait for it.</span>');
+    const passed: Batch = { ...trying, trial: 'passed', items: [continued(1, 'started'), continued(2, 'failed', { reason: 'Its T3 Code thread is gone.' }), item(3, 'started'), continued(4, 'queued')] };
+    expect(resumedWords(passed)).toBe('Continued #1. Started #3. Still to continue: #4. Could not continue #2.');
+    const html = batchPanelHtml(batchView(passed, []));
+    expect(html).toContain('Auto map resumed.');
+    expect(html).toContain('Could not continue');
+    expect(html).toContain('Its T3 Code thread is gone.');
+    expect(resumedWords(batch([item(1, 'started')]))).toBe('');
+  });
+
+  it('keeps a batch that could not continue a ticket in the topbar until it is dismissed', () => {
+    const done = batch([item(1, 'started'), item(2, 'failed', { continues: 'old', reason: 'Its T3 Code thread is gone.' })], { auto: true, status: 'done', trial: 'passed' });
+    expect(visibleBatch([done], done.repo, done.mapNumber)).toBe(done);
+    expect(batchTriggerLabel(batchView(done, []))).toBe('1 not continued');
+    expect(batchPanelHtml(batchView(done, []))).toContain('data-batch-action="dismiss"');
+    const fine = { ...done, items: [item(1, 'started', { continues: 'old' })] };
+    expect(visibleBatch([fine], fine.repo, fine.mapNumber)).toBeUndefined();
+  });
+
+  it('does not say a ticket cut off mid-work went back to next', () => {
+    const stop = { kind: 'usage-limit' as const, ticketNumber: 1, message: 'Usage limit reached.', resetsAt: null };
+    const stopped = batch([item(1, 'started'), item(2, 'back-to-next', { continues: 'old' }), item(3, 'back-to-next')], { auto: true, status: 'stopped', stop });
+    const html = batchPanelHtml(batchView(stopped, []));
+    expect(html).toContain('#3 went back to next. #2 has not continued yet.');
+    // Another map tried the limit for this one.
+    expect(batchPanelHtml(batchView({ ...stopped, stop: { ...stop, ticketNumber: 0 } }, []))).toContain('A ticket on another map hit it first.');
   });
 
   it('shows the wait over what a limit stopped, but not over a batch that still runs', () => {
