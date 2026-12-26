@@ -303,7 +303,11 @@ describe('StartNextRunner', () => {
   });
 
   it('knows which tickets the user handled by hand, and clears only the auto map batches a limit stopped', async () => {
-    const { runner, live } = harness();
+    const { runner, live, outcomes } = harness();
+    outcomes.set(9, { kind: 'failed', reason: 'Usage limit reached.' });
+    outcomes.set(10, { kind: 'failed', reason: 'Usage limit reached.' });
+    for (const auto of [true, false]) runner.submit({ repo: 'octo/one', mapNumber: 5, cap: 4, items: [item(auto ? 9 : 10)], auto });
+    await runner.tick();
     live.count = 4;
     runner.submit({ repo: 'octo/one', mapNumber: 5, cap: 4, items: [item(1)], auto: true });
     runner.submit({ repo: 'octo/one', mapNumber: 5, cap: 4, items: [item(2)] });
@@ -311,9 +315,12 @@ describe('StartNextRunner', () => {
     runner.submit({ repo: 'octo/one', mapNumber: 6, cap: 4, items: [item(4)] });
     await runner.tick();
     runner.stop(queued.id);
-    expect(runner.handledByHand('Octo/One', 5)).toEqual([2, 3]);
+    expect(runner.handledByHand('Octo/One', 5)).toEqual([10, 2, 3]);
+    const stops = () => runner.snapshot().filter((batch) => batch.stop?.kind === 'usage-limit').map((batch) => batch.auto);
+    expect(stops()).toEqual([false, true]);
     runner.clearUsageStops('octo/one', 5);
-    expect(runner.snapshot()).toHaveLength(4);
+    expect(stops()).toEqual([false]);
+    expect(runner.snapshot()).toHaveLength(5);
   });
 
   it('marks a failed or skipped start and carries on with the rest', async () => {

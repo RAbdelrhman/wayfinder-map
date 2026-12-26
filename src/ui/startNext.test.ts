@@ -18,6 +18,9 @@ import {
   startDialogHtml,
   startRowWord,
   visibleBatch,
+  waitingBatch,
+  waitPanelHtml,
+  waitTriggerLabel,
 } from './startNext.js';
 import type { AutoState } from './startNext.js';
 import type { ModelCatalog, ModelChoice, Tier } from '../models.js';
@@ -273,6 +276,32 @@ describe('batch progress', () => {
     expect(html).toContain('Resets 4:00 PM.');
     expect(html).toContain('data-batch-action="again"');
     expect(html).not.toContain('Stop the queue');
+  });
+
+  it('says when a waiting map resumes, with Resume now and Turn off auto map', () => {
+    const now = new Date(2026, 9, 1, 13, 20);
+    const wait = { at: new Date(2026, 9, 1, 16, 0).toISOString(), known: true, byHand: [] };
+    const time = new Date(wait.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const limited = batch([item(1, 'started'), item(2, 'back-to-next')], { auto: true, status: 'stopped', stop: { kind: 'usage-limit', ticketNumber: 1, message: "You've hit your 5-hour limit", resetsAt: '4pm' } });
+    const html = waitPanelHtml(batchView(limited, []), wait, now);
+    expect(html).toContain('5-hour limit.</b> The batch stopped at #1. #2 went back to next.');
+    expect(html).toContain(`Auto map resumes at ${time}, when the limit resets.`);
+    expect(html).toContain('data-batch-action="resume"');
+    expect(html).toContain('data-batch-action="auto-off"');
+    expect(html).not.toContain('data-batch-action="again"');
+    expect(waitTriggerLabel(wait, now)).toBe(`Resumes ${time}`);
+    const unknown = { ...wait, known: false };
+    expect(waitTriggerLabel(unknown, now)).toBe(`Next check ${time}`);
+    // After a restart the server no longer has the batch.
+    expect(waitPanelHtml(null, unknown, now)).toContain(`Auto map checks every 30 minutes. Next check ${time}.`);
+  });
+
+  it('shows the wait over what a limit stopped, but not over a batch that still runs', () => {
+    const limited = batch([item(1, 'started')], { id: 'b2', auto: true, status: 'stopped', stop: { kind: 'usage-limit', ticketNumber: 1, message: 'm', resetsAt: null } });
+    const byHand = { ...limited, id: 'b3', auto: false };
+    expect(waitingBatch([byHand, limited], 'OCTO/one', 5)).toBe(limited);
+    expect(waitingBatch([byHand], 'octo/one', 5)).toBeNull();
+    expect(waitingBatch([limited, batch([item(3, 'queued')])], 'octo/one', 5)).toBeUndefined();
   });
 
   it('offers Stop the queue while the batch runs', () => {

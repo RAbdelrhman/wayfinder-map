@@ -11,6 +11,9 @@ import { DEFAULT_HAND_OFF_CAP, normalizeCap, planStartNext, startNextFooter, sta
 import type { StartNextPlan, StartNextRow } from '../startNext.js';
 import type { Batch, BatchItem } from '../startNextRunner.js';
 import type { Ticket, TicketType, WayfinderMap } from '../types.js';
+import { waitTime } from './autoMap.js';
+import type { AutoMapWaitView } from './autoMap.js';
+import { rememberControlFocus } from './controlFocus.js';
 import { handOffPresentation, handOffTime } from './handOffs.js';
 import type { HandOffUiState } from './handOffs.js';
 import * as icons from './icons.js';
@@ -155,6 +158,16 @@ export function visibleBatch(batches: readonly Batch[], repo: string, mapNumber:
   );
 }
 
+/**
+ * The stopped batch to show while the map waits for a usage limit, null when the server no longer has it, as after a
+ * restart, or undefined while a batch still runs, which then shows as usual.
+ */
+export function waitingBatch(batches: readonly Batch[], repo: string, mapNumber: number): Batch | null | undefined {
+  const own = batches.filter((batch) => batch.repo.toLowerCase() === repo.toLowerCase() && batch.mapNumber === mapNumber);
+  if (own.some((batch) => batch.status === 'running')) return undefined;
+  return own.find((batch) => batch.auto && batch.stop?.kind === 'usage-limit') ?? null;
+}
+
 /** A card's chip while its ticket waits in a batch or is being handed off, or null once a hand-off pill takes over. */
 export function batchCardChip(batches: readonly Batch[], repo: string, mapNumber: number, ticketNumber: number): string | null {
   const batch = batches.find((candidate) => candidate.repo.toLowerCase() === repo.toLowerCase() && candidate.mapNumber === mapNumber && candidate.status === 'running');
@@ -201,29 +214,55 @@ export function batchTriggerHtml(view: BatchView): string {
   return `${view.usageLimit ? icon(icons.ALERT) : bar(view)}<span>${escapeHtml(batchTriggerLabel(view))}</span>`;
 }
 
+/** The topbar control's label while the map waits for a usage limit: "Resumes 4:00 PM" or "Next check 1:50 PM". */
+export function waitTriggerLabel(wait: AutoMapWaitView, now: Date): string {
+  return `${wait.known ? 'Resumes' : 'Next check'} ${waitTime(wait, now).label}`;
+}
+
+export function waitTriggerHtml(wait: AutoMapWaitView, now: Date): string {
+  return `${icon(icons.CLOCK)}<span>${escapeHtml(waitTriggerLabel(wait, now))}</span>`;
+}
+
+/** The list the topbar control opens while the map waits: what the limit stopped, when it resumes, and the two ways out. */
+export function waitPanelHtml(view: BatchView | null, wait: AutoMapWaitView, now: Date): string {
+  const time = waitTime(wait, now);
+  const line = wait.known ? `Auto map resumes ${time.phrase}, when the limit resets.` : `The limit didn’t say when it resets. Auto map checks every 30 minutes. Next check ${time.label}.`;
+  return `<div class="batch-stop is-waiting" role="status">${icon(icons.CLOCK)}<p><span class="batch-why">${view === null ? '<b>Usage limit reached.</b>' : usageStopWords(view)}</span><span>${escapeHtml(line)}</span></p></div>${view === null ? '' : batchRowsHtml(view)}<div class="batch-actions"><button type="button" class="ghost" id="auto-wait-off" data-batch-action="auto-off">Turn off auto map</button><button type="button" class="primary" id="auto-wait-resume" data-batch-action="resume">${icon(icons.REFRESH)}Resume now</button></div>`;
+}
+
 /** The list the topbar control opens: one row per ticket, then Stop the queue, or what a usage limit did. */
 export function batchPanelHtml(view: BatchView): string {
+  const { stop } = view.batch;
+  let notice = '';
+  let actions = `<button type="button" class="ghost" data-batch-action="stop">Stop the queue</button>`;
+  if (stop?.kind === 'usage-limit') {
+    notice = `<div class="batch-stop" role="status">${icon(icons.ALERT)}<p><span class="batch-why">${usageStopWords(view)}</span>${stop.resetsAt === null ? '' : `<span>Resets ${escapeHtml(stop.resetsAt)}.</span>`}</p></div>`;
+    actions = `<button type="button" class="ghost" data-batch-action="dismiss">Dismiss</button><button type="button" class="primary" data-batch-action="again">${icon(icons.REFRESH)}Start again…</button>`;
+  }
+  return `${notice}${batchRowsHtml(view)}<div class="batch-actions">${actions}</div>`;
+}
+
+function batchRowsHtml(view: BatchView): string {
   const rows = view.items
     .map(
       ({ item, word, tone }) =>
         `<li class="batch-row is-${tone}"><span class="batch-status">${TONE_ICON[tone]}${escapeHtml(word)}</span><span class="batch-title" title="${escapeHtml(ticketLabel(item))}">${escapeHtml(ticketLabel(item))}</span>${item.reason === null ? '' : `<span class="batch-reason">${escapeHtml(item.reason)}</span>`}</li>`,
     )
     .join('');
+  return `<ol class="batch-list">${rows}</ol>`;
+}
+
+/** The provider's words, where the batch stopped, and what became of its other tickets. */
+function usageStopWords(view: BatchView): string {
   const { stop } = view.batch;
-  let notice = '';
-  let actions = `<button type="button" class="ghost" data-batch-action="stop">Stop the queue</button>`;
-  if (stop?.kind === 'usage-limit') {
-    const still = view.items.filter(({ tone }) => tone === 'working' || tone === 'starting' || tone === 'needs-you').map(({ item }) => `#${String(item.ticketNumber)}`);
-    const back = view.items.filter(({ tone }) => tone === 'back').map(({ item }) => `#${String(item.ticketNumber)}`);
-    const parts = [
-      `<b>${escapeHtml(stop.message)}</b> The batch stopped at #${String(stop.ticketNumber)}.`,
-      still.length === 0 ? '' : ` ${escapeHtml(list(still))} ${still.length === 1 ? 'is' : 'are'} still running.`,
-      back.length === 0 ? '' : ` ${escapeHtml(list(back))} went back to next.`,
-    ].join('');
-    notice = `<div class="batch-stop" role="status">${icon(icons.ALERT)}<p>${parts}${stop.resetsAt === null ? '' : `<span>Resets ${escapeHtml(stop.resetsAt)}.</span>`}</p></div>`;
-    actions = `<button type="button" class="ghost" data-batch-action="dismiss">Dismiss</button><button type="button" class="primary" data-batch-action="again">${icon(icons.REFRESH)}Start again…</button>`;
-  }
-  return `${notice}<ol class="batch-list">${rows}</ol><div class="batch-actions">${actions}</div>`;
+  if (stop?.kind !== 'usage-limit') return '';
+  const still = view.items.filter(({ tone }) => tone === 'working' || tone === 'starting' || tone === 'needs-you').map(({ item }) => `#${String(item.ticketNumber)}`);
+  const back = view.items.filter(({ tone }) => tone === 'back').map(({ item }) => `#${String(item.ticketNumber)}`);
+  return [
+    `<b>${escapeHtml(/[.!?]$/.test(stop.message) ? stop.message : `${stop.message}.`)}</b> The batch stopped at #${String(stop.ticketNumber)}.`,
+    still.length === 0 ? '' : ` ${escapeHtml(list(still))} ${still.length === 1 ? 'is' : 'are'} still running.`,
+    back.length === 0 ? '' : ` ${escapeHtml(list(back))} went back to next.`,
+  ].join('');
 }
 
 function list(numbers: readonly string[]): string {
@@ -357,6 +396,8 @@ export interface StartNextOptions {
   onChange: () => void;
   refreshHandOffs: () => Promise<void>;
   toast: (message: string, ms?: number) => void;
+  /** The auto map on screen: what it waits for after a usage limit, and the panel's two ways out of that. */
+  autoMap: { wait: () => AutoMapWaitView | null; resume: () => void; turnOff: () => void };
 }
 
 export interface StartNextSurface {
@@ -416,20 +457,32 @@ export function mountStartNext(options: StartNextOptions): StartNextSurface {
   const render = (): void => {
     if (!(anchor instanceof HTMLElement) || !(trigger instanceof HTMLButtonElement) || !(panel instanceof HTMLElement) || !(body instanceof HTMLElement)) return;
     const context = options.context();
-    const batch = context === null ? undefined : visibleBatch(batches, context.repo, context.map.number);
-    anchor.hidden = batch === undefined;
-    if (batch === undefined) {
+    const wait = context === null ? null : options.autoMap.wait();
+    const waiting = context === null || wait === null ? undefined : waitingBatch(batches, context.repo, context.map.number);
+    const batch = context === null ? undefined : (waiting ?? visibleBatch(batches, context.repo, context.map.number));
+    anchor.hidden = batch === undefined && waiting === undefined;
+    if (batch === undefined && waiting === undefined) {
       panelOpen = false;
       panel.hidden = true;
       return;
     }
-    const view = batchView(batch, options.handOffs());
-    trigger.classList.toggle('is-stopped', view.usageLimit);
+    const view = batch === undefined ? null : batchView(batch, options.handOffs());
+    trigger.classList.toggle('is-waiting', waiting !== undefined);
+    trigger.classList.toggle('is-stopped', waiting === undefined && view?.usageLimit === true);
     trigger.setAttribute('aria-expanded', String(panelOpen));
-    trigger.setAttribute('aria-label', `Start next batch: ${batchTriggerLabel(view)}`);
-    setTrustedHtml(trigger, batchTriggerHtml(view));
     panel.hidden = !panelOpen;
-    setTrustedHtml(body, batchPanelHtml(view));
+    const restoreFocus = rememberControlFocus(body);
+    if (wait !== null && waiting !== undefined) {
+      const now = new Date();
+      trigger.setAttribute('aria-label', `Auto map: ${waitTriggerLabel(wait, now)}`);
+      setTrustedHtml(trigger, waitTriggerHtml(wait, now));
+      setTrustedHtml(body, waitPanelHtml(waiting === null ? null : view, wait, now));
+    } else if (view !== null) {
+      trigger.setAttribute('aria-label', `Start next batch: ${batchTriggerLabel(view)}`);
+      setTrustedHtml(trigger, batchTriggerHtml(view));
+      setTrustedHtml(body, batchPanelHtml(view));
+    }
+    restoreFocus();
   };
 
   const apply = (next: Batch[]): void => {
@@ -633,6 +686,15 @@ export function mountStartNext(options: StartNextOptions): StartNextSurface {
     });
     panel.addEventListener('click', (event) => {
       const action = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-batch-action]')?.dataset['batchAction'] : undefined;
+      if (action === 'resume' || action === 'auto-off') {
+        if (action === 'resume') options.autoMap.resume();
+        else {
+          panelOpen = false;
+          options.autoMap.turnOff();
+          trigger.focus();
+        }
+        return;
+      }
       const context = options.context();
       const batch = context === null ? undefined : visibleBatch(batches, context.repo, context.map.number);
       if (action === undefined || batch === undefined) return;

@@ -22,6 +22,9 @@ export const AUTO_TIER_LABEL: Record<AutoMapTier, string> = { auto: 'Auto', ...T
 
 type Remover = Pick<Storage, 'getItem' | 'removeItem'>;
 
+/** A usage limit stopped the map and Resume after limits will start it again: when, and whether the limit said so. */
+export type AutoMapWaitView = NonNullable<AutoMapView['maps'][number]['wait']>;
+
 /** A map the server turned the auto map off on, and why. */
 export type AutoMapStop = AutoMapView['maps'][number];
 
@@ -33,6 +36,8 @@ export interface AutoMapClientDeps {
   notices: (notices: readonly AutoMapNotice[]) => void;
   /** The server turned these maps off on a usage limit since the last answer. */
   turnedOff: (stops: readonly AutoMapStop[]) => void;
+  /** These maps were waiting for a limit at the last answer and run again now. */
+  resumed: (maps: ReadonlyArray<{ repo: string; mapNumber: number }>) => void;
   /** The settings changed, so the menu, the map name and the cards repaint. */
   changed: () => void;
 }
@@ -40,6 +45,7 @@ export interface AutoMapClientDeps {
 /** The page's view of the auto map settings the server keeps. Changes show at once and are sent in the background. */
 export class AutoMapClient {
   private settings = new Map<string, AutoMapSetting>();
+  private waits = new Map<string, AutoMapWaitView>();
   private readonly now: () => Date;
 
   constructor(private readonly deps: AutoMapClientDeps) {
@@ -49,6 +55,11 @@ export class AutoMapClient {
   /** A map's auto map setting. Off, with Auto as the tier, until someone sets it up. */
   setting(repo: string, mapNumber: number): AutoMapSetting {
     return this.settings.get(autoMapKey(repo, mapNumber)) ?? parseAutoMapSetting(undefined);
+  }
+
+  /** What a map's auto map waits for, or null when no usage limit has it waiting. */
+  wait(repo: string, mapNumber: number): AutoMapWaitView | null {
+    return this.waits.get(autoMapKey(repo, mapNumber)) ?? null;
   }
 
   /** True when the server's auto map starts the ticket this event reports, so the page need not announce it. */
@@ -63,16 +74,19 @@ export class AutoMapClient {
   }
 
   /** Turn it on, now or after the setup dialog. Only events after this moment start anything. */
-  enable(repo: string, mapNumber: number, tier?: AutoMapTier): AutoMapSetting {
-    const next = turnedOn(this.setting(repo, mapNumber), this.now(), tier);
+  enable(repo: string, mapNumber: number, tier?: AutoMapTier, resumeAfterLimits?: boolean): AutoMapSetting {
+    const next = turnedOn(this.setting(repo, mapNumber), this.now(), tier, resumeAfterLimits);
     this.settings.set(autoMapKey(repo, mapNumber), next);
-    this.send(repo, mapNumber, { op: 'enable', ...(tier === undefined ? {} : { tier }) });
+    this.waits.delete(autoMapKey(repo, mapNumber));
+    this.send(repo, mapNumber, { op: 'enable', ...(tier === undefined ? {} : { tier }), ...(resumeAfterLimits === undefined ? {} : { resumeAfterLimits }) });
     return next;
   }
 
+  /** Turn it off, which also ends a wait for a usage limit. */
   disable(repo: string, mapNumber: number): AutoMapSetting {
     const next = turnedOff(this.setting(repo, mapNumber));
     this.settings.set(autoMapKey(repo, mapNumber), next);
+    this.waits.delete(autoMapKey(repo, mapNumber));
     this.send(repo, mapNumber, { op: 'disable' });
     return next;
   }
@@ -83,6 +97,20 @@ export class AutoMapClient {
     this.settings.set(autoMapKey(repo, mapNumber), next);
     this.send(repo, mapNumber, { op: 'tier', tier });
     return next;
+  }
+
+  /** The Resume after limits switch. Off ends a wait, which leaves the auto map off. */
+  setResumeAfterLimits(repo: string, mapNumber: number, on: boolean): AutoMapSetting {
+    const next = { ...this.setting(repo, mapNumber), resumeAfterLimits: on };
+    this.settings.set(autoMapKey(repo, mapNumber), next);
+    if (!on) this.waits.delete(autoMapKey(repo, mapNumber));
+    this.send(repo, mapNumber, { op: 'after-limits', on });
+    return next;
+  }
+
+  /** Resume a waiting map now. It shows as running only once the server says it is. */
+  resume(repo: string, mapNumber: number): void {
+    this.send(repo, mapNumber, { op: 'resume' });
   }
 
   /** Send up the settings this browser kept before the server held them. The server keeps its own where it has one. */
@@ -119,11 +147,15 @@ export class AutoMapClient {
 
   private adopt(view: AutoMapView): void {
     const before = this.settings;
+    const waited = this.waits;
     this.settings = new Map(view.maps.map((map) => [autoMapKey(map.repo, map.mapNumber), parseAutoMapSetting(map)]));
-    const stops = view.maps.filter((map) => !map.enabled && map.stop !== null && before.get(autoMapKey(map.repo, map.mapNumber))?.enabled === true);
+    this.waits = new Map(view.maps.flatMap((map) => (map.wait === null ? [] : [[autoMapKey(map.repo, map.mapNumber), map.wait] as const])));
+    const resumed = view.maps.filter((map) => map.enabled && waited.has(autoMapKey(map.repo, map.mapNumber)));
+    const stops = view.maps.filter((map) => !map.enabled && map.stop !== null && map.wait === null && before.get(autoMapKey(map.repo, map.mapNumber))?.enabled === true);
     this.deps.notices(view.notices);
     if (stops.length > 0) this.deps.turnedOff(stops);
-    if (JSON.stringify([...before]) !== JSON.stringify([...this.settings])) this.deps.changed();
+    if (JSON.stringify([...before, ...waited]) !== JSON.stringify([...this.settings, ...this.waits])) this.deps.changed();
+    if (resumed.length > 0) this.deps.resumed(resumed);
   }
 }
 
@@ -137,12 +169,28 @@ export function autoCardNote(ticketState: string, ticketType: TicketType | null,
   return HITL.has(ticketType) ? 'auto map starts this, then waits for you' : 'auto map will start this';
 }
 
-export function autoCardMetaHtml(note: string): string {
-  return `<span class="c-automark-meta">${icon(icons.BOLT)}${escapeHtml(note)}</span>`;
+/** When a waiting map resumes or next checks: `label` stands alone ("4:00 PM"), `phrase` fits a sentence ("at 4:00 PM"). */
+export function waitTime(wait: Pick<AutoMapWaitView, 'at'>, now: Date): { label: string; phrase: string } {
+  const at = new Date(wait.at);
+  const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (at.toDateString() === now.toDateString()) return { label: time, phrase: `at ${time}` };
+  const day = at.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return { label: `${day}, ${time}`, phrase: `on ${day} at ${time}` };
 }
 
-/** The blue mark beside the map name while the auto map is on. */
-export function autoMapMarkHtml(enabled: boolean): string {
+/** What a next card says while its map waits for a usage limit. Null for a ticket the user started by hand, which resuming leaves alone. */
+export function waitCardNote(ticketState: string, ticketNumber: number, wait: AutoMapWaitView, now: Date): string | null {
+  if (ticketState !== 'frontier' || wait.byHand.includes(ticketNumber)) return null;
+  return wait.known ? `auto map starts this ${waitTime(wait, now).phrase}` : 'waits for the usage limit';
+}
+
+export function autoCardMetaHtml(note: string, waiting = false): string {
+  return `<span class="c-automark-meta${waiting ? ' is-waiting' : ''}">${icon(waiting ? icons.CLOCK : icons.BOLT)}${escapeHtml(note)}</span>`;
+}
+
+/** The blue mark beside the map name while the auto map is on, or the amber one with a time while it waits for a usage limit. */
+export function autoMapMarkHtml(enabled: boolean, wait: AutoMapWaitView | null = null, now = new Date()): string {
+  if (wait !== null) return `<span class="c-automark is-waiting" title="A usage limit stopped auto map. It starts again by itself.">${icon(icons.CLOCK)}auto · ${escapeHtml(`${wait.known ? 'resumes' : 'next check'} ${waitTime(wait, now).label}`)}</span>`;
   return enabled ? `<span class="c-automark" title="${escapeHtml(AUTO_MAP_HINT)}">${icon(icons.BOLT)}auto</span>` : '';
 }
 
@@ -150,12 +198,19 @@ export interface AutoMapMenuState {
   enabled: boolean;
   setUp: boolean;
   tier: AutoMapTier;
+  resumeAfterLimits: boolean;
+  wait: AutoMapWaitView | null;
+}
+
+/** The Resume after limits switch and its one line, in the menu and in the dialog. */
+function afterLimitsHtml(on: boolean, attribute: string): string {
+  return `<button type="button" class="st-switch" role="switch" aria-checked="${String(on)}" ${attribute}><span class="st-knob" aria-hidden="true"></span><span>Resume after limits</span></button><p class="c-menu-note">Starts again by itself when the limit resets.</p>`;
 }
 
 /** The map-name menu's toggle, its one-line state and, once set up, the settings link. */
 export function autoMapMenuHtml(state: AutoMapMenuState): string {
   const hint = state.setUp ? `${AUTO_MAP_HINT} Tier: ${AUTO_TIER_LABEL[state.tier]}.` : 'The first time, you choose how it runs.';
-  return `<div class="menu-sep"></div><button type="button" class="st-switch" role="switch" aria-checked="${String(state.enabled)}" data-nav-auto-map><span class="st-knob" aria-hidden="true"></span><span>Auto map</span></button><p class="c-menu-note">${escapeHtml(hint)}</p>${state.setUp ? '<button type="button" class="linkish c-setlink" data-nav-auto-settings>Auto map settings…</button>' : ''}`;
+  return `<div class="menu-sep"></div><button type="button" class="st-switch" role="switch" aria-checked="${String(state.enabled || state.wait !== null)}" data-nav-auto-map><span class="st-knob" aria-hidden="true"></span><span>Auto map</span></button><p class="c-menu-note">${escapeHtml(hint)}</p>${state.setUp ? `<div class="c-after-limits">${afterLimitsHtml(state.resumeAfterLimits, 'data-nav-after-limits')}</div><button type="button" class="linkish c-setlink" data-nav-auto-settings>Auto map settings…</button>` : ''}`;
 }
 
 const TIER_HINT_COPY: Record<AutoMapTier, string> = {
@@ -170,7 +225,7 @@ export function autoMapTierHint(tier: AutoMapTier): string {
 }
 
 /** The setup dialog's body: what the auto map does, one Tier choice, and the turn-on button. */
-export function autoMapSetupHtml(mapNumber: number, setUp: boolean, tier: AutoMapTier, cap: number): string {
+export function autoMapSetupHtml(mapNumber: number, setUp: boolean, tier: AutoMapTier, cap: number, resumeAfterLimits = false): string {
   const seg = AUTO_MAP_TIERS.map(
     (candidate) => `<button type="button" class="seg${candidate === tier ? ' is-on' : ''}" aria-pressed="${String(candidate === tier)}" data-am-tier="${candidate}">${AUTO_TIER_LABEL[candidate]}</button>`,
   ).join('');
@@ -179,8 +234,9 @@ export function autoMapSetupHtml(mapNumber: number, setUp: boolean, tier: AutoMa
       <li>${icon(icons.PLAY)}<span><b>Task and research tickets</b> start in T3 Code as soon as they become next.</span></li>
       <li>${icon(icons.PERSON)}<span><b>Grilling and prototype tickets</b> start too, then stop at the first question or design choice and wait for you. You get a “needs you” notification, and nothing goes on without your answer.</span></li>
       <li>${icon(icons.QUEUE)}<span>They count toward the <b>${String(cap)} running on this machine</b>. Over that, they queue.</span></li>
-      <li>${icon(icons.ALERT)}<span>It turns itself off on a <b>usage limit</b> until you turn it back on. It keeps going while Wayfinder runs, even with no window open.</span></li>
+      <li>${icon(icons.ALERT)}<span>It stops on a <b>usage limit</b>. Turn on Resume after limits to have it start again by itself. It keeps going while Wayfinder runs, even with no window open.</span></li>
     </ul>
+    <div class="am-after-limits">${afterLimitsHtml(resumeAfterLimits, 'data-am-after-limits')}</div>
     <div class="st-autoctl"><span class="st-lbl" id="am-tier-lbl">Tier</span><div class="segmented" role="group" aria-labelledby="am-tier-lbl">${seg}</div><span class="st-hint">${escapeHtml(autoMapTierHint(tier))}</span></div>
     <div class="start-foot"><span class="start-count"></span><button type="button" class="ghost" data-am-close>Cancel</button><button type="button" class="primary" data-am-on>${setUp ? 'Save' : `${icon(icons.BOLT)}Turn on auto map`}</button></div>`;
 }
@@ -209,18 +265,19 @@ export function mountAutoMapDialog(options: AutoMapDialogOptions): AutoMapDialog
   dialog.setAttribute('aria-labelledby', 'am-title');
   document.body.append(dialog);
   let tier: AutoMapTier = 'auto';
+  let resumeAfterLimits = false;
 
   const draw = (): void => {
     const context = options.context();
     if (context === null) return;
     const setting = options.autoMaps.setting(context.repo, context.mapNumber);
-    setTrustedHtml(dialog, autoMapSetupHtml(context.mapNumber, setting.setUp, tier, options.cap()));
+    setTrustedHtml(dialog, autoMapSetupHtml(context.mapNumber, setting.setUp, tier, options.cap(), resumeAfterLimits));
   };
 
   const open = (): void => {
     const context = options.context();
     if (context === null) return;
-    tier = options.autoMaps.setting(context.repo, context.mapNumber).tier;
+    ({ tier, resumeAfterLimits } = options.autoMaps.setting(context.repo, context.mapNumber));
     draw();
     if (!dialog.open) dialog.showModal();
   };
@@ -229,9 +286,13 @@ export function mountAutoMapDialog(options: AutoMapDialogOptions): AutoMapDialog
     const context = options.context();
     if (context === null) return;
     const setting = options.autoMaps.setting(context.repo, context.mapNumber);
-    // Saving the tier of a map that is off leaves it off.
-    if (setting.setUp && !setting.enabled) options.autoMaps.setTier(context.repo, context.mapNumber, tier);
-    else options.autoMaps.enable(context.repo, context.mapNumber, tier);
+    // Saving the settings of a map that is off, or waiting for a usage limit, leaves it so.
+    if (setting.setUp && !setting.enabled) {
+      if (tier !== setting.tier) options.autoMaps.setTier(context.repo, context.mapNumber, tier);
+      if (resumeAfterLimits !== setting.resumeAfterLimits) options.autoMaps.setResumeAfterLimits(context.repo, context.mapNumber, resumeAfterLimits);
+    } else {
+      options.autoMaps.enable(context.repo, context.mapNumber, tier, resumeAfterLimits);
+    }
     dialog.close();
     options.onChange();
   };
@@ -251,6 +312,12 @@ export function mountAutoMapDialog(options: AutoMapDialogOptions): AutoMapDialog
       confirm();
       return;
     }
+    if (target.closest('[data-am-after-limits]') !== null) {
+      resumeAfterLimits = !resumeAfterLimits;
+      draw();
+      dialog.querySelector<HTMLElement>('[data-am-after-limits]')?.focus();
+      return;
+    }
     const picked = AUTO_MAP_TIERS.find((candidate) => candidate === target.closest<HTMLElement>('[data-am-tier]')?.dataset['amTier']);
     if (picked !== undefined) {
       tier = picked;
@@ -264,7 +331,7 @@ export function mountAutoMapDialog(options: AutoMapDialogOptions): AutoMapDialog
       const context = options.context();
       if (context === null) return;
       const setting = options.autoMaps.setting(context.repo, context.mapNumber);
-      if (setting.enabled) {
+      if (setting.enabled || options.autoMaps.wait(context.repo, context.mapNumber) !== null) {
         options.autoMaps.disable(context.repo, context.mapNumber);
         options.onChange();
       } else if (setting.setUp) {

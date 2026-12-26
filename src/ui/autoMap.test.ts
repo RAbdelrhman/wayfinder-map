@@ -4,11 +4,12 @@ import type { AutoMapSetting } from '../autoMap.js';
 import type { AutoMapNotice } from '../autoMapStore.js';
 import type { AutoMapView } from '../autoMapService.js';
 import type { MapEvent } from '../mapWatch.js';
-import { AutoMapClient, autoCardNote, autoMapMarkHtml, autoMapMenuHtml, autoMapSetupHtml, LEGACY_AUTO_MAP_KEY } from './autoMap.js';
+import { AutoMapClient, autoCardNote, autoMapMarkHtml, autoMapMenuHtml, autoMapSetupHtml, LEGACY_AUTO_MAP_KEY, waitCardNote, waitTime } from './autoMap.js';
 import type { AutoMapClientDeps, AutoMapStop } from './autoMap.js';
 
 const NOW = new Date('2026-10-01T10:00:00.000Z');
-const ON: AutoMapSetting = { enabled: true, tier: 'auto', setUp: true, enabledAt: NOW.toISOString() };
+const ON: AutoMapSetting = { enabled: true, tier: 'auto', setUp: true, enabledAt: NOW.toISOString(), resumeAfterLimits: false };
+const WAIT = { at: '2026-10-01T14:00:00.000Z', known: true, byHand: [] as number[] };
 
 function next(ticket: number, extra: Partial<MapEvent> = {}): MapEvent {
   return { type: 'ticket-next', from: 'blocked', ticket: { number: ticket, title: `Ticket ${String(ticket)}` }, id: ticket, repo: 'octo/one', mapNumber: 5, at: '2026-10-01T10:05:00.000Z', ...extra } as MapEvent;
@@ -19,7 +20,7 @@ function view(maps: AutoMapView['maps'] = [], notices: AutoMapNotice[] = []): Au
 }
 
 function entry(extra: Partial<AutoMapView['maps'][number]> = {}): AutoMapView['maps'][number] {
-  return { repo: 'octo/one', mapNumber: 5, stop: null, ...ON, ...extra };
+  return { repo: 'octo/one', mapNumber: 5, stop: null, wait: null, ...ON, ...extra };
 }
 
 function memoryStorage(initial: Record<string, string> = {}): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
@@ -32,6 +33,7 @@ function harness(extra: Partial<AutoMapClientDeps> = {}) {
   const requests: Array<{ path: string; body: unknown }> = [];
   const notices: AutoMapNotice[][] = [];
   const turnedOff: AutoMapStop[][] = [];
+  const resumed: number[][] = [];
   const changed = vi.fn();
   const server = { view: view(), reachable: true };
   const client = new AutoMapClient({
@@ -42,10 +44,11 @@ function harness(extra: Partial<AutoMapClientDeps> = {}) {
     now: () => NOW,
     notices: (items) => notices.push([...items]),
     turnedOff: (stops) => turnedOff.push([...stops]),
+    resumed: (maps) => resumed.push(maps.map((map) => map.mapNumber)),
     changed,
     ...extra,
   });
-  return { client, requests, notices, turnedOff, changed, server };
+  return { client, requests, notices, turnedOff, resumed, changed, server };
 }
 
 const settled = async (): Promise<void> => {
@@ -54,7 +57,7 @@ const settled = async (): Promise<void> => {
 
 describe('AutoMapClient', () => {
   it('is off for a map the server knows nothing about', () => {
-    expect(harness().client.setting('octo/one', 5)).toEqual({ enabled: false, tier: 'auto', setUp: false, enabledAt: null });
+    expect(harness().client.setting('octo/one', 5)).toEqual({ enabled: false, tier: 'auto', setUp: false, enabledAt: null, resumeAfterLimits: false });
   });
 
   it('reads every map’s setting from the server, whatever the repository’s case', async () => {
@@ -72,7 +75,7 @@ describe('AutoMapClient', () => {
 
   it('shows a change at once and writes it to the server', async () => {
     const h = harness();
-    expect(h.client.enable('octo/one', 5, 'hard')).toEqual({ enabled: true, tier: 'hard', setUp: true, enabledAt: NOW.toISOString() });
+    expect(h.client.enable('octo/one', 5, 'hard')).toEqual({ enabled: true, tier: 'hard', setUp: true, enabledAt: NOW.toISOString(), resumeAfterLimits: false });
     expect(h.client.setting('octo/one', 5).enabled).toBe(true);
     expect(h.requests).toEqual([{ path: '/api/auto-map/map', body: { repo: 'octo/one', map: 5, op: 'enable', tier: 'hard' } }]);
     h.client.disable('octo/one', 5);
@@ -113,6 +116,47 @@ describe('AutoMapClient', () => {
     await h.client.refresh();
     await settled();
     expect(h.client.setting('octo/one', 5).enabled).toBe(true);
+  });
+
+  describe('waiting for a usage limit', () => {
+    it('reports a wait as a change, not as turned off, and says once when the map resumed', async () => {
+      const h = harness();
+      h.server.view = view([entry()]);
+      await h.client.refresh();
+      h.server.view = view([entry({ enabled: false, resumeAfterLimits: true, stop: { message: 'm', resetsAt: '2pm' }, wait: WAIT })]);
+      await h.client.refresh();
+      expect(h.client.wait('Octo/One', 5)).toEqual(WAIT);
+      expect(h.turnedOff).toEqual([]);
+      expect(h.changed).toHaveBeenCalledTimes(2);
+      h.server.view = view([entry({ resumeAfterLimits: true })]);
+      await h.client.refresh();
+      await h.client.refresh();
+      expect(h.resumed).toEqual([[5]]);
+      expect(h.client.wait('octo/one', 5)).toBeNull();
+    });
+
+    it('asks the server to resume, and keeps showing the wait until it has', async () => {
+      const h = harness();
+      h.server.view = view([entry({ enabled: false, resumeAfterLimits: true, wait: WAIT })]);
+      await h.client.refresh();
+      h.server.reachable = false;
+      h.client.resume('octo/one', 5);
+      await settled();
+      expect(h.requests.at(-1)?.body).toEqual({ repo: 'octo/one', map: 5, op: 'resume' });
+      expect(h.client.wait('octo/one', 5)).toEqual(WAIT);
+      expect(h.resumed).toEqual([]);
+    });
+
+    it('ends the wait at once when auto map or the switch is turned off', async () => {
+      for (const off of [(client: AutoMapClient) => client.disable('octo/one', 5), (client: AutoMapClient) => client.setResumeAfterLimits('octo/one', 5, false)]) {
+        const h = harness();
+        h.server.view = view([entry({ enabled: false, resumeAfterLimits: true, wait: WAIT })]);
+        await h.client.refresh();
+        off(h.client);
+        expect(h.client.wait('octo/one', 5)).toBeNull();
+        expect(h.resumed).toEqual([]);
+      }
+    });
   });
 
   describe('covers', () => {
@@ -203,7 +247,7 @@ describe('AutoMapClient', () => {
 });
 
 describe('auto map markup', () => {
-  const on = { enabled: true, tier: 'auto' as const, enabledAt: NOW.toISOString(), setUp: true };
+  const on = ON;
 
   it('says what a next card will do, and that a conversation ticket then waits for you', () => {
     expect(autoCardNote('frontier', 'task', on)).toBe('auto map will start this');
@@ -224,14 +268,32 @@ describe('auto map markup', () => {
   });
 
   it('shows the switch, and the settings link only once it was set up', () => {
-    const fresh = autoMapMenuHtml({ enabled: false, setUp: false, tier: 'auto' });
+    const fresh = autoMapMenuHtml({ enabled: false, setUp: false, tier: 'auto', resumeAfterLimits: false, wait: null });
+    expect(fresh).not.toContain('Resume after limits');
     expect(fresh).toContain('role="switch" aria-checked="false"');
     expect(fresh).toContain('The first time, you choose how it runs.');
     expect(fresh).not.toContain('data-nav-auto-settings');
-    const done = autoMapMenuHtml({ enabled: true, setUp: true, tier: 'hard' });
+    const done = autoMapMenuHtml({ enabled: true, setUp: true, tier: 'hard', resumeAfterLimits: false, wait: null });
+    expect(done).toMatch(/aria-checked="false" data-nav-after-limits/);
     expect(done).toContain('aria-checked="true"');
     expect(done).toContain('Tier: Hard.');
     expect(done).toContain('data-nav-auto-settings');
+  });
+
+  it('says when a waiting map starts again, on the map name and its next cards', () => {
+    const now = new Date(2026, 9, 1, 13, 20);
+    const wait = { ...WAIT, at: new Date(2026, 9, 1, 16, 0).toISOString(), byHand: [12] };
+    const time = new Date(wait.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    expect(autoMapMarkHtml(false, wait, now)).toContain(`auto · resumes ${time}`);
+    expect(autoMapMarkHtml(false, { ...wait, known: false }, now)).toContain(`auto · next check ${time}`);
+    expect(waitCardNote('frontier', 11, wait, now)).toBe(`auto map starts this at ${time}`);
+    expect(waitCardNote('frontier', 11, { ...wait, known: false }, now)).toBe('waits for the usage limit');
+    expect(waitCardNote('blocked', 11, wait, now)).toBeNull();
+    expect(waitCardNote('frontier', 12, wait, now)).toBeNull();
+    expect(waitTime(wait, new Date(2026, 8, 29)).phrase).toMatch(/^on .+ at /);
+    const menu = autoMapMenuHtml({ enabled: false, setUp: true, tier: 'auto', resumeAfterLimits: true, wait });
+    expect(menu).toMatch(/aria-checked="true" data-nav-auto-map/);
+    expect(menu).toMatch(/aria-checked="true" data-nav-after-limits/);
   });
 
   it('explains the auto map in the setup dialog, with one Auto, Simple, Mid, Hard tier choice', () => {
@@ -239,7 +301,9 @@ describe('auto map markup', () => {
     expect(html).toContain('Turn on auto map · #5');
     expect(html).toContain('Grilling and prototype tickets');
     expect(html).toContain('4 running on this machine');
-    expect(html).toContain('usage limit');
+    expect(html).toContain('Turn on Resume after limits');
+    expect(html).toMatch(/aria-checked="false" data-am-after-limits/);
+    expect(autoMapSetupHtml(5, true, 'auto', 4, true)).toMatch(/aria-checked="true" data-am-after-limits/);
     expect(html).toContain('even with no window open');
     for (const tier of ['auto', 'simple', 'mid', 'hard']) expect(html).toContain(`data-am-tier="${tier}"`);
     expect(autoMapSetupHtml(5, true, 'mid', 4)).toContain('Auto map settings · #5');

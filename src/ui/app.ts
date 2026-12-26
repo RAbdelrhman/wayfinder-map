@@ -71,7 +71,7 @@ import {
 } from './handOffs.js';
 import { batchCardChip, handOffCap, mountStartNext } from './startNext.js';
 import type { AutoMapView } from '../autoMapService.js';
-import { AutoMapClient, autoCardMetaHtml, autoCardNote, mountAutoMapDialog } from './autoMap.js';
+import { AutoMapClient, autoCardMetaHtml, autoCardNote, mountAutoMapDialog, waitCardNote } from './autoMap.js';
 import { syncServerSettings } from './settingsSync.js';
 import {
   desktopNotificationFor,
@@ -436,6 +436,12 @@ navigation = mountNavigation({
   onAutoMapToggle() {
     autoMapDialog.toggle();
   },
+  onAfterLimitsToggle() {
+    const map = currentMap();
+    if (snapshot === null || map === null) return;
+    autoMaps.setResumeAfterLimits(snapshot.repo, map.number, !autoMaps.setting(snapshot.repo, map.number).resumeAfterLimits);
+    showAutoMap();
+  },
   onAutoMapSettings() {
     autoMapDialog.open();
   },
@@ -490,20 +496,30 @@ const autoMaps = new AutoMapClient({
       toast(`Auto map turned off on #${String(stop.mapNumber)}: ${stop.stop?.message ?? 'usage limit reached'}${stop.stop?.resetsAt == null ? '' : ` Resets ${stop.stop.resetsAt}.`} Turn it back on from the map name.`, 15000);
     }
   },
+  resumed: (maps) => {
+    // Its batch is submitted once the server has read the map, so look again until it is there to poll.
+    for (const delay of [0, 3_000, 10_000]) window.setTimeout(() => void startNext.refresh(), delay);
+    toast(`Auto map resumed on ${maps.map((map) => `#${String(map.mapNumber)}`).join(', ')}.`);
+  },
   changed: () => {
-    syncAutoMap();
-    repaintCards();
+    // A limit can stop a batch after its queue drained, when nothing polls the batches any more.
+    void startNext.refresh();
+    showAutoMap();
   },
 });
+
+/** Repaint everything that shows the auto map: the menu and mark, the cards and the topbar control. */
+function showAutoMap(): void {
+  syncAutoMap();
+  repaintCards();
+  startNext.render();
+}
 
 const autoMapDialog = mountAutoMapDialog({
   autoMaps,
   context: () => (snapshot === null || currentMap() === null ? null : { repo: snapshot.repo, mapNumber: currentMap()?.number ?? 0 }),
   cap: handOffCap,
-  onChange: () => {
-    syncAutoMap();
-    repaintCards();
-  },
+  onChange: showAutoMap,
 });
 
 /** The map-name menu's Auto map switch and mark follow the map on screen. */
@@ -513,8 +529,8 @@ function syncAutoMap(): void {
     navigation?.setAutoMap(null);
     return;
   }
-  const { enabled, setUp, tier } = autoMaps.setting(snapshot.repo, map.number);
-  navigation?.setAutoMap({ enabled, setUp, tier });
+  const { enabled, setUp, tier, resumeAfterLimits } = autoMaps.setting(snapshot.repo, map.number);
+  navigation?.setAutoMap({ enabled, setUp, tier, resumeAfterLimits, wait: autoMaps.wait(snapshot.repo, map.number) });
 }
 
 const startNext = mountStartNext({
@@ -530,6 +546,23 @@ const startNext = mountStartNext({
   },
   refreshHandOffs: () => handOffSurface.refresh(),
   toast,
+  autoMap: {
+    wait: () => {
+      const map = currentMap();
+      return snapshot === null || map === null ? null : autoMaps.wait(snapshot.repo, map.number);
+    },
+    resume: () => {
+      const map = currentMap();
+      if (snapshot !== null && map !== null) autoMaps.resume(snapshot.repo, map.number);
+    },
+    turnOff: () => {
+      const map = currentMap();
+      if (snapshot === null || map === null) return;
+      autoMaps.disable(snapshot.repo, map.number);
+      showAutoMap();
+      toast(`Auto map turned off on #${String(map.number)}. Turn it back on from the map name.`);
+    },
+  },
 });
 
 let toastTimer: number | undefined;
@@ -858,14 +891,17 @@ function nodeHtml(ticket: Ticket, position: PositionedNode): string {
         ? `@${ticket.assignee}`
         : (ticket.type ?? 'untyped');
   // #125: a stall says so; otherwise the PR, its checks and review take the line `@assignee` had.
-  const autoNote = map === null || snapshot === null ? null : autoCardNote(ticket.state, ticket.type, autoMaps.setting(snapshot.repo, map.number));
+  const wait = map === null || snapshot === null ? null : autoMaps.wait(snapshot.repo, map.number);
+  const autoNote = map === null || snapshot === null ? null
+    : wait !== null ? waitCardNote(ticket.state, ticket.number, wait, new Date())
+      : autoCardNote(ticket.state, ticket.type, autoMaps.setting(snapshot.repo, map.number));
   const meta =
     stalled !== null
       ? `<span class="signal-meta">${icon(icons.CLOCK)}${escapeHtml(`Stalled · ${stalled.short}`)}</span>`
       : pullRequest !== undefined
         ? pullRequestMetaHtml(pullRequest)
         : autoNote !== null
-          ? autoCardMetaHtml(autoNote)
+          ? autoCardMetaHtml(autoNote, wait !== null)
           : escapeHtml(plainMeta);
   const signals = [
     critical ? 'on the critical path' : '',

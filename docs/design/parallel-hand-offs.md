@@ -7,7 +7,7 @@ Research for [#123](https://github.com/RAbdelrhman/wayfinder-map/issues/123) on 
 **Default cap: 4 hand-offs running at once per machine, and let the user change it.** One cap for every model and provider.
 
 - The limit is the local machine, not git, T3 Code or the providers. At 8, CPU stays at 100% even when every turn is trivial, and turns finish in waves 3-5 s apart. Real sessions also run builds and tests, so 4 leaves headroom.
-- Don't set a different cap per provider. Neither Claude nor Codex throttled on concurrency. Codex has a usage quota that runs out whatever the concurrency. When a start fails with a usage-limit error, stop auto-starting the rest of the batch and tell the user, rather than retrying.
+- Don't set a different cap per provider. Neither Claude nor Codex throttled on concurrency. Codex has a usage quota that runs out whatever the concurrency. When a start fails with a usage-limit error, stop auto-starting the rest of the batch and tell the user, rather than retrying. An auto map can opt in to starting again once the limit resets ([Resume after limits](#resume-after-limits)).
 - Fix the start-up races before anything starts hand-offs in parallel: #137 (same-clone prepare) and #138 (cold connect). Until #137 lands, run the prepare step one start at a time. It takes about 2 s per start.
 
 ## Method
@@ -71,6 +71,18 @@ Neither provider showed a per-account concurrency limit at 8.
 - **Per-ticket lock: works.** `startingTickets` (`src/server.ts:258`, `:792-848`) is an in-process set keyed `repo#ticket`, checked before `liveTicketHandOff` (`src/handOffTracking.ts:741`). A second start for the same ticket gets a 409 while the first one runs. Starts for different tickets run in parallel, which is what races in #137. New-map hand-offs have no lock at all.
 - **`HandOffStore` within one process: safe.** `persist()` (`src/handOffTracking.ts:599`) builds the payload synchronously and chains its writes through `this.writes`, then writes a temp file and renames it. 2, 4 and 8 concurrent `record()` calls saved every record.
 - **`HandOffStore` across processes: loses records** (#139). Each process loads the file once and writes its whole in-memory copy. The desktop app holds a single-instance lock (`src/desktop/main.ts:246`), but the CLI can run next to it. Two stores on one file kept only half the records every time (1/2, 2/4, 4/8), and the Windows rename sometimes failed with `EPERM`.
+
+## Resume after limits
+
+Decided on 2026-12-25. It changes #124, where a usage limit turned an auto map off until the user turned it back on. The limit still stops the batch and the auto map. With **Resume after limits** on for that map (off by default), the map then waits and turns itself back on.
+
+- **When.** `src/limitReset.ts` turns the provider's words into a time. Anything doubtful is unknown: no time, a time already past, no am or pm, a weekday, a zone the runtime doesn't know, or a clock time more than 12 hours off. An unknown time is checked every 30 minutes. A check resumes the map, so if the limit still holds, the first starts fail and it waits again, unless the provider's own reading already says it is limited (see [the usage signal](auto-tier-and-provider-usage.md#resume-after-limits)).
+- **How it starts.** The same path as turning auto map on: what is next now, through Start next, under the cap. The live hand-off check and the running batches keep a ticket from starting twice. Tickets of a batch the user confirmed, or stopped by hand, are left alone.
+- **No loop.** A map that hits the limit again within 30 minutes of resuming waits at least 30 minutes, whatever reset time the provider names.
+- **Keeping time.** The server compares the clock with the saved time every 30 seconds instead of setting one long timer, so sleep and a restart only make it late. If the clock goes back, the saved time means nothing and it checks in 30 minutes. A due map that cannot be read, as just after waking, keeps waiting.
+- **What ends a wait.** Turning off auto map or the switch, archiving or closing the map, or Resume now.
+- **Several maps and providers.** Each map waits on its own limit. Two providers that stop one map wait for the later reset, so one's reset never starts the other's tickets.
+- **State.** The wait is saved in `~/.wayfinder-map/auto-maps.json` with the map's setting off, so an older Wayfinder reads the map as simply off. Saves merge under a lock and the newer entry of a map wins, because the CLI can run next to the desktop app.
 
 ## Caveats
 

@@ -327,7 +327,10 @@ read "auto map will start this".
 - Grilling and prototype tickets start too, then stop at the first question or design choice and wait
   for you ("needs you").
 - The first usage-limit error stops the batch, notifies you, and turns the auto map off until you turn
-  it back on. The notice lands in the inbox and, in the desktop app, as an OS notification.
+  it back on. With **Resume after limits** on (under Auto map in the same menu, off by default, set per
+  map) it waits instead and starts again when the limit resets. The map name, the topbar control and the
+  next cards say when. If the limit doesn't say when it resets, it checks every 30 minutes. The topbar
+  control has **Resume now** and **Turn off auto map**. A batch you started yourself never resumes. The notice lands in the inbox and, in the desktop app, as an OS notification.
 - The server runs it, so it keeps starting tickets with no page open, for example with the desktop app
   hidden in the tray, and for every map that has it on. The setting, the cap, the tier-to-model
   mapping and how Auto rates live in `~/.wayfinder-map/auto-maps.json`. It needs Wayfinder running:

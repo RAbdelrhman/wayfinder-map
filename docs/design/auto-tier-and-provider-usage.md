@@ -109,6 +109,15 @@ A queued Auto ticket keeps the model picked at confirm for its first minute. The
 - **No alternative.** The ticket stays queued with "Held: Codex is at its usage limit, and no other provider is set for this tier". It takes no slot, so tickets behind it still start, and it is re-checked on the next pass. Stopping the queue sends it back to next.
 - **Available or unknown.** Nothing changes. Wayfinder does not move a ticket on a guess.
 
+## Resume after limits
+
+An auto map waiting for a usage limit ([parallel hand-offs](parallel-hand-offs.md#resume-after-limits)) uses the readings from #184 in two places, for the default Codex and Claude Code instances only:
+
+- **No reset time in the error.** If the provider's reading is `limited` and names a reset time, the map waits for that instead of checking every 30 minutes. Codex's error often says only "once the limit resets", while its reading has the time.
+- **Before resuming by itself.** If the provider still reads `limited`, nothing starts, and the wait moves to the reading's reset time or 30 minutes on. No reading, or an `available` one, lets it resume. **Resume now** skips this check.
+
+The 30-minute rule for usage-limit errors above is not used here, since it would only repeat the error the map already stopped on. The saved wait holds the provider instance and a time, never the provider's words.
+
 ## Calibration readiness audit (#173)
 
 Checked on 2026-10-01 at 20:33 EDT, 2026-10-02 00:33 UTC, against repository commit `c54ecba` and the local version-2 `~/.wayfinder-map/hand-offs.json`. Both [#166](https://github.com/RAbdelrhman/wayfinder-map/issues/166#issuecomment-5930254050) and [#172](https://github.com/RAbdelrhman/wayfinder-map/issues/172#issuecomment-5924469378) are closed with merged implementations. This is a readiness audit, not the requested completed-hand-off experiment. #173 stays open until at least 30 eligible completions are available.
