@@ -24,10 +24,23 @@ deliverables. A closed prototype ticket does not mean its native screens shipped
 | 1.6.2 / 16 | Clean source `c69abf7f32161cd1676d807de58dbf4483ac928f`, PR #413 | ARM64 release build passed in 15m 10s; signer matches 1.6.1. The fix was exercised on an Android 15 emulator through a debug harness of the same canvas code. No physical phone installation recorded. | Canvas frames over the 2 MiB WebView URL limit, runtime-built photo paths, and visible missing-file notices. |
 | 1.6.3 / 17 | Clean source `cc8dbb0939a5622fb15a2650ccacb2ed8eb41dc3`, PR #414 | ARM64 release build passed in 19m 56s; signer matches 1.6.2. Taps and picking were checked in desktop Chrome against the same canvas host. No physical phone installation recorded. | Fixes 1.6.2's invisible failure layer that blocked every tap and scroll on canvas options, and clears that notice when a slow option finishes. |
 | 1.6.4 / 18 | Clean source `3bf476e7981c0bb09fccfa1d3b4b0559174a0ac9`, PR #415 | ARM64 release build passed over several resumed Gradle runs on an overloaded PC; signer matches 1.6.3. CI started this source on an iOS simulator. No physical phone installation recorded. | Renews the GitHub sign-in instead of signing out after 8 hours. |
+| 1.7.0 / 19 | Clean source `89cb4ccf3e41363ed7ad8c62b04bfa195a1d71b0`, PR #427 | ARM64 release build passed in 42m 14s; signer matches 1.6.4. CI started this source on an iOS simulator. No physical phone installation recorded. | Whole-canvas review with voice notes (#422), what's next first and richer ticket text (#425), faster maps that refresh on return (#420), phone bug fixes (#418). |
+
+### Android 1.7.0
+
+The latest [1.7.0 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.7.0-89cb4cc/Wayfinder-1.7.0-89cb4ccf-86812fee242e49e5a30e0feda37b51e7-arm64.apk)
+is version code 19 from clean source `89cb4ccf3e41363ed7ad8c62b04bfa195a1d71b0`.
+Its SHA-256 is `84d8e15e86571cd607a1c51276ddb232d86943553b6441d5d515b936e35e5725`.
+It keeps the 1.6.4 package and signing certificate. The app's own update check,
+run against the live release, offers it to 1.6.3 and 1.6.4.
+
+It is the first build with a speech package and Android's `RECORD_AUDIO`
+permission. Real speech recognition, the first words of a voice note, pinch and
+scroll on ticket images, and a physical phone installation are Not Verified.
 
 ### Android 1.6.4
 
-The latest [1.6.4 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.4-3bf476e/Wayfinder-1.6.4-3bf476e7-2d882209546c447f848398774d44401f-arm64.apk)
+The [1.6.4 APK](https://github.com/RAbdelrhman/wayfinder-map/releases/download/mobile-v1.6.4-3bf476e/Wayfinder-1.6.4-3bf476e7-2d882209546c447f848398774d44401f-arm64.apk)
 is version code 18 from clean source `3bf476e7981c0bb09fccfa1d3b4b0559174a0ac9`.
 Its SHA-256 is `1c844be90ff0d76d87ceecdb4f33cc20852d8e604336aaac85fb4f5ccba1e893`.
 It keeps the 1.6.3 package and signing certificate.
