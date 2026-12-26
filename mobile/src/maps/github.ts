@@ -35,6 +35,15 @@ export type MapDetail = MapSummary & {
   critical: { tickets: number[]; remaining: number };
   warnings: string[];
 };
+const OMITTED = ' is unavailable and was omitted.';
+const BODY_ONLY =
+  'GitHub’s sub-issue endpoint is unavailable. Showing tickets linked in the map body.';
+/** Whether GitHub held back some of the map's tickets, so the ones here are not all of them. */
+export function missesTickets(map: Pick<MapDetail, 'warnings'>): boolean {
+  return map.warnings.some(
+    (warning) => warning === BODY_ONLY || warning.endsWith(OMITTED),
+  );
+}
 export type Comment = {
   id: number;
   author: string;
@@ -308,6 +317,11 @@ export class MobileGithub {
     return this.list(path, signal);
   }
 
+  /** An issue or comment as GitHub renders it. Its images carry short-lived signed links. */
+  async bodyHtml(path: string): Promise<string> {
+    return string(object(await this.get(path, undefined, undefined, 'application/vnd.github.html+json')).body_html);
+  }
+
   async postCanvasFeedback(repo: string, ticket: number, message: string) {
     if (!validRef({ repo, number: ticket }) || !isCanvasNotesComment(message)) throw new Error('Invalid feedback.');
     const result = object(await this.get(`/repos/${repo}/issues/${ticket}/comments`, undefined, { body: message }));
@@ -369,7 +383,7 @@ export class MobileGithub {
     return raw.content.replace(/\s/g, '');
   }
 
-  private async get(path: string, signal?: AbortSignal, body?: unknown): Promise<unknown> {
+  private async get(path: string, signal?: AbortSignal, body?: unknown, accept = 'application/vnd.github+json'): Promise<unknown> {
     if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) throw new Error('Invalid GitHub path.');
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -382,7 +396,7 @@ export class MobileGithub {
         headers: {
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
           Authorization: `Bearer ${await this.waitFor(this.tokens.token(), controller.signal)}`,
-          Accept: 'application/vnd.github+json',
+          Accept: accept,
           'X-GitHub-Api-Version': '2026-03-10',
         },
         signal: controller.signal,
@@ -683,7 +697,7 @@ export class MobileGithub {
             )
               throw error;
             warnings.push(
-              `Linked ticket #${number} is unavailable and was omitted.`,
+              `Linked ticket #${number}${OMITTED}`,
             );
             return null;
           }
@@ -705,7 +719,7 @@ export class MobileGithub {
       )
         throw error;
       warnings.push(
-        'GitHub’s sub-issue endpoint is unavailable. Showing tickets linked in the map body.',
+        BODY_ONLY,
       );
       usedFallback = true;
       children = await bodyIssues(

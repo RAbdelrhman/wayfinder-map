@@ -22,6 +22,7 @@ import {
 } from './deviceFlow';
 import { ReconnectRequired, restoreSession } from './sessionStore';
 import { sessionStore } from './secureStorage';
+import { removeTicketImages } from '../maps/ticketImageFiles';
 import { createTokenKeeper, type TokenKeeper, type TokenSource } from './tokenKeeper';
 
 const clientId = process.env.EXPO_PUBLIC_GITHUB_CLIENT_ID ?? '';
@@ -83,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const retryLoad = useCallback(() => dispatch({ type: 'retryLoad' }), []);
   const rejectSession = useCallback((session: Session) => {
     if (stateRef.current.phase !== 'signedIn' || stateRef.current.session !== session) return;
+    removeTicketImages();
     dispatch({ type: 'rejectedSession', session });
     void sessionStore.reject(held.current?.keeper.session() ?? session).catch(() => {
       // Keep reconnect visible. An inaccessible keychain must never clear a later sign-in.
@@ -143,6 +145,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     attempt.current?.abort();
     await sessionStore.clear();
+    removeTicketImages();
     dispatch({ type: 'signOut' });
   }, []);
 
