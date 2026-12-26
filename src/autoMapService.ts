@@ -550,7 +550,7 @@ export class AutoMapService {
     const saved = this.put({ ...entry, trial: null, setting: turnedOff(entry.setting), wait: wait !== null && entry.wait !== null ? mergeWaits(entry.wait, wait) : wait });
     this.limits.set(id, { message: stop.message, resetsAt: stop.resetsAt });
     this.unwatch(id);
-    if (trial !== null && provider !== null) this.waitTogether(id, provider, resetsAt, { message: stop.message, resetsAt: stop.resetsAt });
+    if (trial !== null && provider !== null) this.waitTogether(id, trial.provider, provider, resetsAt, { message: stop.message, resetsAt: stop.resetsAt });
     await this.persistWithRetry();
     if (wait !== null && resetsAt === null) {
       // The error did not say when, but the provider's own usage data may.
@@ -579,15 +579,16 @@ export class AutoMapService {
 
   /**
    * One ticket went first for every map that resumed on this provider, and hit the limit. They all wait again, and a
-   * map still waiting without a known time joins them, so they share the next check too.
+   * map still waiting without a known time joins them, so they share the next check too. The ticket may have run on
+   * another provider than the one the maps share, and then its reset time says nothing about theirs.
    */
-  private waitTogether(except: string, provider: string, resetsAt: Date | null, limit: UsageLimit): void {
+  private waitTogether(except: string, shared: string | null, provider: string, resetsAt: Date | null, limit: UsageLimit): void {
     for (const [id, entry] of this.entries) {
-      const before = entry.trial?.provider === provider ? entry.trial : entry.wait?.provider === provider && !entry.wait.known ? entry.wait : null;
+      const before = entry.trial !== null && shared !== null && entry.trial.provider === shared ? entry.trial : entry.wait?.provider === provider && !entry.wait.known ? entry.wait : null;
       // One that is resuming right now is about to try a ticket of its own.
       if (id === except || before === null || (entry.trial === null && this.resuming.has(id))) continue;
       const waits = entry.setting.resumeAfterLimits;
-      const wait = waits ? { ...waitFor({ provider, resetsAt, byHand: before.byHand, now: this.now(), resumedAt: entry.resumedAt }), providers: before.providers } : null;
+      const wait = waits ? { ...waitFor({ provider: before.provider, resetsAt: before.provider === provider ? resetsAt : null, byHand: before.byHand, now: this.now(), resumedAt: entry.resumedAt }), providers: before.providers } : null;
       this.put({ ...entry, setting: turnedOff(entry.setting), trial: null, wait });
       this.limits.set(id, limit);
       this.unwatch(id);

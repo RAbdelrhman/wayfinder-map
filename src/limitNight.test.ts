@@ -3,7 +3,7 @@ import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { memoryAutoMapStore } from './autoMapStore.js';
 import { HandOffStore } from './handOffTracking.js';
@@ -51,6 +51,8 @@ interface Thread {
   messages: string[];
   /** T3 Code's own "continue at the reset" for this thread. */
   armedFor?: number;
+  /** The user marked it settled in T3 Code. */
+  settled?: boolean;
 }
 
 /** T3 Code, GitHub and the agents. An agent claims its ticket after a minute and closes it after `work`. */
@@ -143,7 +145,7 @@ class World {
           snapshotSequence: 1,
           projection: {
             runs: thread.runs.map((run, index) => ({ id: run.id, status: run.status, ordinal: index + 1 })),
-            thread: { limitRecovery: thread.armedFor === undefined ? null : { runId: last?.id, resetAt: new Date(thread.armedFor).toISOString(), autoResume: true } },
+            thread: { settledOverride: thread.settled === true ? 'settled' : null, limitRecovery: thread.armedFor === undefined ? null : { runId: last?.id, resetAt: new Date(thread.armedFor).toISOString(), autoResume: true } },
           },
         };
       },
@@ -179,12 +181,12 @@ interface AutoMapReply {
 }
 
 describe('a night with a usage limit', () => {
-  let directory = '';
+  /** Every folder these tests made. */
+  const directories: string[] = [];
   const servers: Server[] = [];
   const stores: HandOffStore[] = [];
 
-  beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), 'wf-limit-'));
+  beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'], now: START });
   });
   afterEach(async () => {
@@ -193,8 +195,14 @@ describe('a night with a usage limit', () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     // This waits its turn behind a save that was still under way.
     for (const store of stores.splice(0)) await store.acknowledge('none');
-    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+    await removeDirectories();
   });
+  // A save that outlived its test makes its folder again, so look once more.
+  afterAll(removeDirectories);
+
+  async function removeDirectories(): Promise<void> {
+    for (const directory of directories) await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  }
 
   async function close(server: Server): Promise<void> {
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));
@@ -205,6 +213,8 @@ describe('a night with a usage limit', () => {
   /** `file` keeps the hand-offs on disk, as a restart needs. */
   async function night(numbers: readonly number[], { cap = 4, file = false } = {}) {
     const world = new World(numbers);
+    const directory = file ? await mkdtemp(join(tmpdir(), 'wf-limit-')) : null;
+    if (directory !== null) directories.push(directory);
     const store = memoryAutoMapStore();
     let url = '';
     const post = async (path: string, body: unknown): Promise<void> => {
@@ -213,7 +223,7 @@ describe('a night with a usage limit', () => {
     };
     const get = async (path: string): Promise<unknown> => (await fetch(`${url}${path}`, { headers: { origin: url } })).json();
     const boot = async (): Promise<void> => {
-      const handOffStore = new HandOffStore({ filePath: file ? join(directory, 'hand-offs.json') : null });
+      const handOffStore = new HandOffStore({ filePath: directory === null ? null : join(directory, 'hand-offs.json') });
       stores.push(handOffStore);
       const running = await startServer({
         config: { repo: null, cwd: process.cwd(), port: 0, host: '127.0.0.1', mapLabel: 'wayfinder:map', typePrefix: 'wayfinder:', promptFile: null, open: false },
@@ -386,6 +396,18 @@ describe('a night with a usage limit', () => {
     expect((await h.batch())?.items[0]).toMatchObject({ ticketNumber: 11, status: 'failed', reason: 'Its thread did not take the message (Thread is archived).' });
     // The ticket that was next still starts.
     expect(h.world.tickets.get(15)).toBe('done');
+  }, 120_000);
+
+  it('posts nothing to a thread the user settled, and says it was not continued', async () => {
+    const h = await night(CLAIMED);
+    h.world.limit = known();
+    await h.until(HOUR);
+    const [settled] = h.world.threads;
+    if (settled !== undefined) settled.settled = true;
+    await h.until(130 * MINUTE);
+    expect(messages(h.world)).toEqual([0, 1, 1, 1]);
+    expect(h.world.threads).toHaveLength(4);
+    expect((await h.batch())?.items[0]).toMatchObject({ ticketNumber: 11, status: 'failed', continues: expect.any(String), reason: 'Its thread is settled in T3 Code.' });
   }, 120_000);
 
   it('continues the same threads after the app restarted during the wait', async () => {

@@ -235,21 +235,29 @@ export class StartNextRunner {
     this.trials.set(key, trial);
   }
 
-  /** The user turned the map off during its trial, so what still waits goes back to next. */
+  /**
+   * The user turned the map off during its trial, so what still waits goes back to next. If its ticket was the one
+   * going first, a map that shared the trial sends one of its own: nobody is told any more how that ticket ends.
+   */
   endTrial(repo: string, mapNumber: number): void {
     const key = keyOf(repo, mapNumber);
-    if (!this.leaveTrial(key)) return;
+    const trial = this.trials.get(key);
+    if (trial === undefined) return;
+    this.leaveTrial(key);
     for (const batch of this.batches) {
       if (!batch.auto || batch.status !== 'running' || keyOf(batch.repo, batch.mapNumber) !== key) continue;
       this.backToNext(batch, 'Auto map was turned off');
       batch.status = 'stopped';
       batch.stop = { kind: 'user' };
     }
+    if (trial.maps.size === 0 || trial.batch === null || keyOf(trial.batch.repo, trial.batch.mapNumber) !== key) return;
+    this.tryAnother(trial);
+    void this.tick();
   }
 
-  private leaveTrial(key: string): boolean {
+  private leaveTrial(key: string): void {
     this.trials.get(key)?.maps.delete(key);
-    return this.trials.delete(key);
+    this.trials.delete(key);
   }
 
   /** Create a batch and start what fits right away. The returned batch is its state before any start finishes. */

@@ -12,7 +12,8 @@ import type { ModelRatingResult } from './autoRater.js';
 import type { ModelCatalog, ModelChoice } from './models.js';
 import type { UsageReading } from './providerUsage.js';
 import type { DesktopNotification } from './notifications.js';
-import type { Batch, BatchItem } from './startNextRunner.js';
+import { StartNextRunner } from './startNextRunner.js';
+import type { Batch, BatchItem, TrialRun } from './startNextRunner.js';
 import type { Ticket, WayfinderMap } from './types.js';
 
 const NOW = new Date('2026-10-01T10:00:00.000Z');
@@ -1125,6 +1126,109 @@ describe('AutoMapService', () => {
       expect(h.service.view().maps.map((map) => map.trying)).toEqual([true, true]);
       await h.service.usageStopped(limitedAt(null, { createdAt: at('11:05').toISOString() }));
       expect(h.service.view().maps).toMatchObject([{ enabled: false, wait: { known: false } }, { enabled: false, wait: { known: false } }]);
+    });
+
+    it('puts a map back to waiting when the shared first ticket ran on another provider, whose reset time is not its own', async () => {
+      const h = await resumable();
+      await h.service.change('octo/one', 6, { op: 'enable', resumeAfterLimits: true });
+      await settle(h);
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.service.usageStopped(limitedAt('1 hour', { mapNumber: 6 }));
+      await h.look('11:05');
+      const other = limitedAt('5 hours', { createdAt: at('11:05').toISOString() });
+      await h.service.usageStopped({ ...other, items: other.items.map((item) => ({ ...item, model: { instanceId: 'claudeAgent', model: 'claude-opus-5-6' } })) });
+      expect(h.service.view().maps).toMatchObject([
+        { enabled: false, wait: { at: at('16:05').toISOString(), known: true } },
+        { enabled: false, wait: { at: at('11:35').toISOString(), known: false } },
+      ]);
+    });
+
+    describe('with the real queue, two maps and one first ticket', () => {
+      /** Maps 5 and 6 waited on Codex and resumed together. Map 5's #11 goes first, and map 6 waits for it. */
+      async function shared() {
+        const maps = new Map<number, WayfinderMap | null>([[5, mapOf([ticket(11), ticket(12)])], [6, mapOf([ticket(21), ticket(22)], { number: 6 })]]);
+        const archived = new Set<number>();
+        const started: number[] = [];
+        const runs = new Map<string, TrialRun>();
+        const errors = new Map<string, string>();
+        const link: { service?: AutoMapService; now?: () => Date } = {};
+        const runner = new StartNextRunner({
+          intervalMs: 1_000_000,
+          now: () => link.now?.() ?? NOW,
+          running: async () => [...runs.values()].filter((run) => run.status === 'running').length,
+          lastErrors: async (ids) => new Map(ids.flatMap((id) => (errors.has(id) ? [[id, errors.get(id) ?? ''] as const] : []))),
+          startTicket: async ({ item }) => {
+            started.push(item.ticketNumber);
+            const handOffId = `${String(item.ticketNumber)}-${String(started.length)}`;
+            runs.set(handOffId, { status: 'running', claimed: false });
+            return { kind: 'started', handOffId };
+          },
+          trialRun: async ({ handOffId }) => runs.get(handOffId) ?? null,
+          onUsageStop: (batch) => void link.service?.usageStopped(batch),
+          onTrialPassed: (repo, mapNumber) => void link.service?.trialPassed(repo, mapNumber),
+        });
+        const h = await resumable({
+          loadMap: async (_repo, mapNumber) => maps.get(mapNumber) ?? null,
+          archived: (_repo, mapNumber) => archived.has(mapNumber),
+          submit: async (repo, body) => {
+            if (link.service !== undefined) runner.submit({ repo, mapNumber: body.map, cap: 4, auto: true, items: body.tickets.map((entry) => ({ ticketNumber: entry.ticket, title: `Ticket ${String(entry.ticket)}`, tier: 'mid' as const, model: SOL })) });
+            return { ok: true, error: null };
+          },
+          onResume: (repo, mapNumber, provider) => runner.beginTrial(repo, mapNumber, provider),
+          onTrialEnd: (repo, mapNumber) => runner.endTrial(repo, mapNumber),
+        });
+        await h.service.change('octo/one', 6, { op: 'enable', resumeAfterLimits: true });
+        await settle(h);
+        link.service = h.service;
+        link.now = () => h.clock.now;
+        await h.service.usageStopped(limitedAt('1 hour'));
+        await h.service.usageStopped(limitedAt('1 hour', { mapNumber: 6 }));
+        /** Passes the time in the steps the queue would look at. */
+        const pass = async (seconds: number): Promise<void> => {
+          for (let gone = 0; gone < seconds; gone += 10) {
+            h.clock.now = new Date(h.clock.now.getTime() + 10_000);
+            await runner.tick();
+          }
+          await settle(h);
+        };
+        const fail = (ticketNumber: number): void => {
+          for (const [id, run] of runs) {
+            if (!id.startsWith(`${String(ticketNumber)}-`) || run.status !== 'running') continue;
+            errors.set(id, "You've hit your usage limit");
+            runs.set(id, { status: 'failed', claimed: false });
+          }
+        };
+        const view = (mapNumber: number) => h.service.view().maps.find((map) => map.mapNumber === mapNumber);
+        await h.look('11:05');
+        await pass(10);
+        expect(started).toEqual([11]);
+        expect([view(5)?.trying, view(6)?.trying]).toEqual([true, true]);
+        return { ...h, maps, archived, started, pass, fail, view };
+      }
+
+      it.each([
+        { name: 'turned off', then: async (h: Awaited<ReturnType<typeof shared>>) => h.service.change('octo/one', 5, { op: 'disable' }), order: [11, 21] },
+        { name: 'told not to resume after limits', then: async (h: Awaited<ReturnType<typeof shared>>) => h.service.change('octo/one', 5, { op: 'after-limits', on: false }), order: [11] },
+        { name: 'archived', then: async (h: Awaited<ReturnType<typeof shared>>) => void h.archived.add(5), order: [11] },
+        { name: 'deleted', then: async (h: Awaited<ReturnType<typeof shared>>) => void h.maps.set(5, null), order: [11] },
+      ])('keeps the other map going when the map whose ticket went first is $name and the limit still holds', async ({ then, order }) => {
+        const h = await shared();
+        await then(h);
+        await h.pass(20);
+        expect(h.started).toEqual(order);
+        for (const ticketNumber of order) h.fail(ticketNumber);
+        await h.pass(20);
+        expect(h.view(6)).toMatchObject({ enabled: false, trying: false });
+        expect(h.view(6)?.wait).not.toBeNull();
+        expect(h.started).toEqual(order);
+        // The limit is gone at the next check, so the other map's tickets all start.
+        h.clock.now = new Date(h.clock.now.getTime() + 31 * 60_000);
+        await h.service.checkWaits();
+        await settle(h);
+        await h.pass(180);
+        expect(h.view(6)).toMatchObject({ enabled: true, trying: false, wait: null });
+        expect(h.started.slice(order.length)).toEqual([21, 22]);
+      });
     });
 
     it('sends the held tickets back when the map is turned off while the first one runs', async () => {

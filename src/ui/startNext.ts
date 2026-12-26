@@ -204,7 +204,9 @@ export function waitingBatch(batches: readonly Batch[], repo: string, mapNumber:
 
 /** A card's chip while its ticket waits in a batch or is being handed off, or null once a hand-off pill takes over. */
 export function batchCardChip(batches: readonly Batch[], repo: string, mapNumber: number, ticketNumber: number): string | null {
-  const batch = batches.find((candidate) => candidate.repo.toLowerCase() === repo.toLowerCase() && candidate.mapNumber === mapNumber && candidate.status === 'running');
+  // An auto map can have several batches running at once.
+  const batch = batches.find((candidate) => candidate.repo.toLowerCase() === repo.toLowerCase() && candidate.mapNumber === mapNumber && candidate.status === 'running'
+    && candidate.items.some((item) => item.ticketNumber === ticketNumber && (item.status === 'queued' || item.status === 'starting')));
   if (batch === undefined) return null;
   const queue = batch.items.filter((item) => item.status === 'queued');
   const item = batch.items.find((candidate) => candidate.ticketNumber === ticketNumber);

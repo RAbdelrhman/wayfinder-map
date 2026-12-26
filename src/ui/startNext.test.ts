@@ -363,6 +363,8 @@ describe('batch progress', () => {
     expect(batchCardChip([running], 'octo/one', 5, 1)).toBeNull();
     expect(batchCardChip([running], 'octo/one', 5, 99)).toBeNull();
     expect(batchCardChip([batch([item(3, 'queued')], { status: 'stopped' })], 'octo/one', 5, 3)).toBeNull();
+    // Another batch of the map may run in front of the one this ticket waits in.
+    expect(batchCardChip([batch([item(9, 'queued')], { id: 'b2' }), running], 'octo/one', 5, 3)).toContain('Queued 1');
   });
 });
 

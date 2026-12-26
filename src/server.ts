@@ -859,6 +859,7 @@ export async function startServer({
       if (motion === 'queued') return { kind: 'skipped', reason: 'Its thread already has a message waiting.' };
       if (motion === 'continues-itself') return { kind: 'skipped', reason: 'T3 Code continues its thread by itself.' };
       if (motion === 'finished') return { kind: 'skipped', reason: 'Its thread has finished.' };
+      if (motion === 'settled') return { kind: 'failed', reason: 'Its thread is settled in T3 Code.' };
       const send = async (): Promise<void> => t3.sendToThread?.(threadId, CONTINUE_MESSAGE, continueKey(handOff), environmentId ?? undefined);
       try {
         // The key makes a second try after a lost answer the same message, never another one.

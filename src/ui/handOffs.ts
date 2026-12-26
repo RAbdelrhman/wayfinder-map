@@ -203,10 +203,12 @@ function handOffIcon(state: HandOffUiState): string {
  * A map card shows one status. An open ticket's hand-off says more than its state, so it stands in
  * until it is over. Once its pull request merged, an open ticket (one kept open on purpose, say)
  * reads its own state again. Every closed ticket reads "done"; the panel still shows the merged PR.
+ * While a batch has the ticket `queued` again, a hand-off that ended gives way to its place in the queue.
  */
-export function cardShowsHandOff(ticketState: TicketState, handOff: HandOffStatusDto | undefined): handOff is HandOffStatusDto {
+export function cardShowsHandOff(ticketState: TicketState, handOff: HandOffStatusDto | undefined, queued = false): handOff is HandOffStatusDto {
   if (handOff === undefined || ticketState === 'done') return false;
-  const state = handOffPresentation(handOff).state;
+  const { state, terminal } = handOffPresentation(handOff);
+  if (queued && terminal) return false;
   return state !== 'merged' && state !== 'done';
 }
 

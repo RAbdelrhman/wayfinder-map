@@ -48,7 +48,7 @@ function record(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
-export type ThreadMotion = 'stopped' | 'running' | 'queued' | 'finished' | 'continues-itself';
+export type ThreadMotion = 'stopped' | 'running' | 'queued' | 'finished' | 'settled' | 'continues-itself';
 
 /**
  * What a thread is about to do, from its full state. T3 Code's thread list still shows the failed run while a message
@@ -61,9 +61,12 @@ export function threadMotion(detail: unknown, now: Date): ThreadMotion {
   if (runs.some((run) => ACTIVE_RUNS.has(String(run['status'])))) return 'running';
   if (runs.some((run) => run['status'] === 'queued')) return 'queued';
   const last = runs.reduce<Record<string, unknown> | null>((best, run) => (best === null || Number(run['ordinal']) >= Number(best['ordinal']) ? run : best), null);
+  if (last?.['status'] === 'completed') return 'finished';
+  const thread = record(projection?.['thread']);
+  // The user put the thread away. T3 Code's own resume skips these too. Settled by itself sets no override.
+  if (thread?.['settledOverride'] === 'settled') return 'settled';
   if (last === null) return 'stopped';
-  if (last['status'] === 'completed') return 'finished';
-  const recovery = record(record(projection?.['thread'])?.['limitRecovery']);
+  const recovery = record(thread?.['limitRecovery']);
   const resetAt = Date.parse(String(recovery?.['resetAt']));
   const armed = recovery?.['autoResume'] === true && recovery['runId'] === last['id'] && now.getTime() < resetAt + OWN_CONTINUE_LATE_MS;
   return armed ? 'continues-itself' : 'stopped';

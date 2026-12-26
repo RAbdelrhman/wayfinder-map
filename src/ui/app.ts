@@ -885,6 +885,8 @@ function nodeHtml(ticket: Ticket, position: PositionedNode): string {
   const style = STATE_STYLE[ticket.state];
   const map = currentMap();
   const handOff = ticketHandOff(map, ticket.number);
+  const queued = batchChip(ticket.number);
+  const showsHandOff = cardShowsHandOff(ticket.state, handOff, queued !== null);
   const stall = map === null ? undefined : stallOf(map, ticket.number);
   const stalled = map === null || stall === undefined ? null : stallCopy(map, ticket, stall);
   const pullRequest = map === null ? undefined : pullRequestOf(map, ticket.number);
@@ -917,11 +919,11 @@ function nodeHtml(ticket: Ticket, position: PositionedNode): string {
   return `<button type="button" class="node${ticket.state === 'done' ? ' is-done' : ''}${stalled === null ? '' : ' is-stalled'}"
     data-number="${String(ticket.number)}"
     style="--accent: var(${style.variable}); left:${String(position.x)}px; top:${String(position.y)}px; width:${String(position.width)}px; height:${String(position.height)}px"
-    aria-label="${escapeHtml(`#${String(ticket.number)} ${ticket.title}, ${style.label}${handOff === undefined ? '' : `, hand-off ${handOffPresentation(handOff).label}`}${signals.map((part) => `, ${part}`).join('')}`)}">
+    aria-label="${escapeHtml(`#${String(ticket.number)} ${ticket.title}, ${style.label}${handOff === undefined || (queued !== null && !showsHandOff) ? '' : `, hand-off ${handOffPresentation(handOff).label}`}${signals.map((part) => `, ${part}`).join('')}`)}">
     <span class="node-top">
       ${typeGlyph(ticket.type)}
       <span class="num">#${String(ticket.number)}</span>
-      ${cardShowsHandOff(ticket.state, handOff) ? handOffPill(handOff, true) : (batchChip(ticket.number) ?? stateChip(ticket.state))}
+      ${showsHandOff && handOff !== undefined ? handOffPill(handOff, true) : (queued ?? stateChip(ticket.state))}
     </span>
     <span class="title">${escapeHtml(ticket.title)}</span>
     <span class="meta">${meta}</span>

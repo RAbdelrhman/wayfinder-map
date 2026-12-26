@@ -222,6 +222,12 @@ describe('finished hand-offs', () => {
     expect(cardShowsHandOff('claimed', handOff({ status: 'ready', ticketClosed: true }))).toBe(false);
   });
 
+  it('lets the queue mark replace a hand-off that ended, not one that runs', () => {
+    expect(cardShowsHandOff('claimed', handOff({ status: 'failed' }))).toBe(true);
+    expect(cardShowsHandOff('claimed', handOff({ status: 'failed' }), true)).toBe(false);
+    expect(cardShowsHandOff('claimed', handOff({ status: 'running' }), true)).toBe(true);
+  });
+
   it('shows Done once the ticket closes, instead of waiting on an idle thread', () => {
     const closed = handOffPresentation(handOff({ status: 'ready', ticketClosed: true }));
     expect(closed).toMatchObject({ state: 'done', label: 'Done', group: 'Done', needsYou: false, terminal: true });

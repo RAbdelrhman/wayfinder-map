@@ -777,6 +777,54 @@ describe('StartNextRunner after a usage limit', () => {
     expect(h.runner.snapshot()[0]).toMatchObject({ status: 'stopped', stop: { kind: 'user' } });
   });
 
+  it.each([
+    { name: 'has already started', running: true },
+    { name: 'is still being started', running: false },
+  ])('lets the other map send its own ticket when the map whose ticket went first is turned off and it $name', async ({ running }) => {
+    let release = (): void => undefined;
+    const started: string[] = [];
+    const h = trials(running ? {} : {
+      startTicket: async ({ mapNumber, item: requested }) => {
+        const handOffId = `${String(mapNumber)}/${String(requested.ticketNumber)}`;
+        started.push(handOffId);
+        if (mapNumber === 5) await new Promise<void>((resolve) => { release = resolve; });
+        h.runs.set(handOffId, { status: 'running', claimed: false });
+        return { kind: 'started', handOffId };
+      },
+    });
+    const order = running ? h.started : started;
+    for (const mapNumber of [5, 6]) h.runner.beginTrial('o/r', mapNumber, 'codex');
+    h.auto(5, [solItem(1), solItem(2)]);
+    h.auto(6, [solItem(11), solItem(12)]);
+    if (running) await h.wait(10);
+    else await vi.waitFor(() => expect(order).toEqual(['5/1']));
+    h.runner.endTrial('o/r', 5);
+    release();
+    await h.wait(10);
+    expect(order).toEqual(['5/1', '6/11']);
+    // The ticket of the map that is off says nothing about the other map any more.
+    h.fail('5/1');
+    await h.wait(10);
+    expect(h.usageStops).toEqual([]);
+    h.fail('6/11');
+    await h.wait(300);
+    expect(order).toEqual(['5/1', '6/11']);
+    expect(h.usageStops).toHaveLength(1);
+    expect(h.usageStops[0]).toMatchObject({ mapNumber: 6, stop: { ticketNumber: 11 } });
+  });
+
+  it('keeps the first ticket going when another map that shares it is turned off', async () => {
+    const h = trials();
+    for (const mapNumber of [5, 6]) h.runner.beginTrial('o/r', mapNumber, 'codex');
+    h.auto(5, [solItem(1), solItem(2)]);
+    h.auto(6, [solItem(11)]);
+    await h.wait(10);
+    h.runner.endTrial('o/r', 6);
+    await h.wait(130);
+    expect(h.started).toEqual(['5/1', '5/2']);
+    expect(h.passed).toEqual(['o/r#5']);
+  });
+
   it('leaves a batch the user confirmed out of the trial', async () => {
     const h = trials();
     h.runner.beginTrial('o/r', 5, 'codex');
