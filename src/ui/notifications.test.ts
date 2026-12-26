@@ -149,6 +149,8 @@ describe('hand-off status notifications', () => {
     const interrupted = handOff({ status: 'interrupted', updatedAt: new Date(now).toISOString() });
     expect(handOffTransitionNotifications([handOff()], [interrupted], now).map(({ kind }) => kind)).toEqual(['handOffError']);
     expect(handOffTransitionNotifications([interrupted], [handOff({ status: 'failed', updatedAt: new Date(now).toISOString() })], now)).toEqual([]);
+    // A continued thread that hits the limit again is what its auto map is waiting out.
+    expect(handOffTransitionNotifications([handOff()], [{ ...interrupted, status: 'failed', limitedAgain: true }], now)).toEqual([]);
   });
 });
 
@@ -160,6 +162,14 @@ describe('a full inbox', () => {
       createdAt: new Date(Date.parse('2026-09-29T12:00:00.000Z') + index * 60_000).toISOString(), read: false, ...changes,
     };
   }
+
+  it('marks the notice of a map a limit stopped as handled once the map runs again', () => {
+    const inbox = new NotificationInbox(storageWith([alert(1, { id: 'automap:b1' }), alert(2, { id: 'automap:b2', mapNumber: 99 }), alert(3)]));
+    const [first] = inbox.list().filter((item) => item.id === 'automap:b1');
+    expect(inbox.resolveAutoMapStops([{ repo: first!.repo.toUpperCase(), mapNumber: first!.mapNumber }])).toBe(true);
+    expect(inbox.list().filter((item) => item.resolved === true).map((item) => item.id)).toEqual(['automap:b1']);
+    expect(inbox.resolveAutoMapStops([{ repo: first!.repo, mapNumber: first!.mapNumber }])).toBe(false);
+  });
 
   function storageWith(items: InboxNotification[]) {
     const saved = new Map([[NOTIFICATIONS_KEY, JSON.stringify([...items].reverse())]]);

@@ -21,7 +21,9 @@ const MAX_VERSION_LENGTH = 40;
 const MAX_EVENTS = 20;
 const OVERRIDES: readonly AutoOverride[] = ['tier', 'model', 'effort'];
 const RESULTS: readonly AutoResult[] = ['finished', 'failed', 'interrupted', 'pull-request', 'untracked'];
-const USAGE_LIMIT_PATTERN = /usage limit|rate.?limit|quota|limit (?:reached|exceeded)|too many requests|\b429\b/i;
+/** A limit on one conversation or one answer. It fills up whatever the account has left, so waiting never lifts it. */
+const THREAD_LIMIT_PATTERN = /\b(?:context(?:[ -](?:window|length|size))?(?:[ -]tokens?)?|(?:output|input|prompt|completion|max(?:imum)?)[ -]tokens?)[ -]limit\b/gi;
+const USAGE_LIMIT_PATTERN = /usage limit|rate.?limit|quota|limit (?:reached|exceeded)|hit your [^.\n]{0,40}\blimit\b|too many requests|\b429\b/i;
 
 /** A tier with the model and effort it resolved to. Provider is the T3 provider instance, not an account. */
 export interface AutoPick {
@@ -175,7 +177,7 @@ export function usageAgeMs(decision: AutoDecision): number | null {
 }
 
 export function isUsageLimitError(message: string | null): boolean {
-  return message !== null && USAGE_LIMIT_PATTERN.test(message);
+  return message !== null && USAGE_LIMIT_PATTERN.test(message.replace(THREAD_LIMIT_PATTERN, ''));
 }
 
 /** The result a thread's state counts as: ended, or handed on as a pull request. Null while it is still going. */

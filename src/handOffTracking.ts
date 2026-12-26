@@ -9,7 +9,8 @@ import { gh } from './github.js';
 import { isLiveHandOff } from './handOffLiveness.js';
 import { trackedPullRequestsByTicket } from './mapWatch.js';
 import type { WatchedPullRequest } from './mapWatch.js';
-import type { Tier } from './models.js';
+import { parseModelChoice } from './models.js';
+import type { ModelChoice, Tier } from './models.js';
 
 export const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS = 30_000;
@@ -21,6 +22,8 @@ const PULL_REQUEST_STATE_INTERVAL_MS = 60 * 1000;
 const TICKET_STATE_INTERVAL_MS = 60 * 1000;
 // A thread just created may not be in a snapshot read moments earlier, so an unseen hand-off gets this long to show up.
 const NEW_THREAD_GRACE_MS = 2 * 60 * 1000;
+// T3 Code shows the failed run until the continuing one starts, so that old failure is not news for this long.
+const CONTINUE_GRACE_MS = 2 * 60 * 1000;
 const STORE_LOCK_RETRY_MS = 25;
 const STORE_LOCK_TIMEOUT_MS = 5_000;
 const STORE_LOCK_STALE_MS = 30_000;
@@ -83,6 +86,14 @@ export interface StoredHandOff {
   pullRequests: PullRequestRef[];
   /** When GitHub was first seen reporting the ticket closed. Absent while it is open or unchecked. */
   ticketClosedAt?: string;
+  /** Set when an auto map started it, with the model it chose. Only these continue by themselves after a usage limit. */
+  autoMap?: { model: ModelChoice | null };
+  /** T3 Code's id for the thread's latest run, where it gives one. */
+  runId?: string;
+  /** When Wayfinder last continued the thread after a usage limit, and the run that had failed. */
+  continued?: { at: string; runId: string | null };
+  /** When the thread was last seen to go on after a usage limit without Wayfinder: T3 Code resumed it, or the user did. */
+  resumed?: string;
 }
 
 export interface RecordHandOffInput {
@@ -101,6 +112,7 @@ export interface RecordHandOffInput {
   threadId: string | null;
   requestedBranch?: string | null;
   rung: HandOffRung;
+  autoMap?: { model: ModelChoice | null };
 }
 
 export interface HandOffStatusDto {
@@ -126,6 +138,8 @@ export interface HandOffStatusDto {
   pullRequests: PullRequestRef[];
   /** The ticket is closed on GitHub, so the hand-off is done whatever its thread says. */
   ticketClosed?: boolean;
+  /** It hit a usage limit again after it was continued, which its auto map waits out. Not news to alert about. */
+  limitedAgain?: boolean;
   /** The oldest Auto model change the user has not been asked about, so the UI asks once. Model names only, never a guessed reason. */
   modelChange?: { at: string; from: string; to: string };
 }
@@ -172,6 +186,7 @@ export interface MappedT3Thread {
   turnState: string | null;
   /** What is saved: a usage-limit error is its fixed label, any other error its message. */
   lastError: string | null;
+  runId: string | null;
   /** T3 Code's own message. Held in memory only, never saved. */
   rawError: string | null;
   model: ModelObservation | null;
@@ -334,6 +349,7 @@ export function mapT3Status(thread: unknown): MappedT3Thread | null {
     sessionStatus,
     turnState,
     lastError,
+    runId: firstText(item['latestRunId'], latestTurn?.['turnId']),
     rawError: errorText?.slice(0, 500) ?? null,
     model: observeModelSelection(item['modelSelection']),
     pendingApproval,
@@ -385,11 +401,12 @@ function normalizeStoredHandOffs(value: unknown): StoredHandOff[] {
   if ((root?.['version'] !== 1 && root?.['version'] !== 2) || !Array.isArray(root['records'])) {
     throw new Error('Unsupported hand-off store format.');
   }
-  return root['records'].filter(isStoredHandOff).map(({ auto, ...item }) => ({
+  return root['records'].filter(isStoredHandOff).map(({ auto, autoMap, runId, continued, resumed, ...item }) => ({
     ...item,
     // Records saved before usage-limit text was withheld.
     lastError: storableError(item.lastError),
     ...withAuto(auto),
+    ...withContinuing(autoMap, runId, continued, resumed),
     mapTitle: item.mapTitle ?? null,
     acknowledged: item.acknowledged === true,
     pullRequests: item.pullRequests.map((ref) => ({
@@ -410,6 +427,18 @@ function unaskedModelChange(item: StoredHandOff): { modelChange?: NonNullable<Ha
 function withAuto(value: unknown): { auto?: AutoDecision } {
   const auto = parseStoredAutoDecision(value);
   return auto === null ? {} : { auto };
+}
+
+function withContinuing(autoMap: unknown, runId: unknown, continued: unknown, resumed: unknown): Pick<StoredHandOff, 'autoMap' | 'runId' | 'continued' | 'resumed'> {
+  const started = record(autoMap);
+  const mark = record(continued);
+  const at = text(mark?.['at']);
+  return {
+    ...(started === null ? {} : { autoMap: { model: parseModelChoice(started['model']) } }),
+    ...(typeof runId === 'string' ? { runId } : {}),
+    ...(at === null || Number.isNaN(Date.parse(at)) ? {} : { continued: { at, runId: text(mark?.['runId']) } }),
+    ...(typeof resumed !== 'string' || Number.isNaN(Date.parse(resumed)) ? {} : { resumed }),
+  };
 }
 
 function cloneHandOff(item: StoredHandOff): StoredHandOff {
@@ -636,6 +665,7 @@ export class HandOffStore {
       pendingApproval: false,
       pendingUserInput: false,
       pullRequests: [],
+      ...(input.autoMap === undefined ? {} : { autoMap: input.autoMap }),
     };
     this.current().push(handOff);
     await this.persist();
@@ -655,6 +685,19 @@ export class HandOffStore {
   /** T3 Code's own message for a hand-off's last error, as of the latest snapshot. Never saved. */
   rawError(id: string): string | undefined {
     return this.rawErrors.get(id);
+  }
+
+  /** The thread of a hand-off a usage limit stopped took a message to continue, so it is starting again. */
+  async markContinued(id: string): Promise<void> {
+    return this.withStoreLock(async () => {
+      const handOff = this.current().find((item) => item.id === id);
+      // The next look at T3 Code may already have found it running.
+      if (handOff === undefined || handOff.status !== 'failed') return;
+      const now = this.now().toISOString();
+      this.rawErrors.delete(id);
+      Object.assign(handOff, { status: 'starting', lastError: null, terminalAt: null, acknowledged: false, updatedAt: now, continued: { at: now, runId: handOff.runId ?? null } } satisfies Partial<StoredHandOff>);
+      await this.persist();
+    });
   }
 
   async acknowledge(id: string): Promise<boolean> {
@@ -823,11 +866,12 @@ export class HandOffStore {
 
   private applyThread(
     handOff: StoredHandOff,
-    thread: MappedT3Thread,
+    seen: MappedT3Thread,
     environmentId: string | null,
     origin: string,
     sequence: number | null,
   ): boolean {
+    const thread = this.isOldFailure(handOff, seen) ? { ...seen, status: 'starting' as const, lastError: null, rawError: null } : seen;
     if (handOff.projectId !== null && thread.projectId !== null && handOff.projectId !== thread.projectId) return false;
     if (sequence !== null && handOff.sequence !== null && sequence < handOff.sequence) return false;
 
@@ -869,9 +913,26 @@ export class HandOffStore {
         ? thread.pullRequests.map((ref) => keepKnownState(ref, handOff.pullRequests))
         : handOff.pullRequests,
       ...(auto === null ? {} : { auto }),
+      ...(thread.runId === null ? {} : { runId: thread.runId }),
+      ...(this.wentOn(handOff, thread) ? { resumed: now } : {}),
     };
     Object.assign(handOff, next);
     return true;
+  }
+
+  /** Whether a thread a usage limit stopped has a new run Wayfinder did not ask for. That run may have failed already. */
+  private wentOn(handOff: StoredHandOff, thread: MappedT3Thread): boolean {
+    if (handOff.autoMap === undefined || handOff.status !== 'failed' || handOff.lastError !== USAGE_LIMIT_LABEL) return false;
+    if (thread.runId !== null && handOff.runId !== undefined) return thread.runId !== handOff.runId;
+    return thread.status === 'starting' || thread.status === 'running' || thread.status === 'waiting';
+  }
+
+  /** The failure a hand-off was just continued from, which T3 Code reports until the new run starts. */
+  private isOldFailure(handOff: StoredHandOff, thread: MappedT3Thread): boolean {
+    const { continued } = handOff;
+    if (continued === undefined || thread.status !== 'failed' || thread.runId !== continued.runId) return false;
+    const age = this.now().getTime() - Date.parse(continued.at);
+    return age >= 0 && age < CONTINUE_GRACE_MS;
   }
 
   /** A thread missing from a snapshot is deleted, unless it is new enough not to be in it yet or the snapshot is older. */
@@ -1136,6 +1197,17 @@ export class HandOffTracker {
     return (await this.store.list()).find((item) => item.id === id);
   }
 
+  /** Every stored hand-off after a fresh look at T3 Code, or null when T3 Code could not be read. */
+  async observed(): Promise<StoredHandOff[] | null> {
+    this.start();
+    await this.refresh();
+    return this.online ? this.store.list() : null;
+  }
+
+  async markContinued(id: string): Promise<void> {
+    await this.store.markContinued(id);
+  }
+
   /** How many hand-offs are live on this machine, across every repository and map, after a fresh look at T3 Code. */
   async liveCount(): Promise<number> {
     this.start();
@@ -1161,7 +1233,9 @@ export class HandOffTracker {
     const wanted = new Set(ids);
     const errors = new Map<string, string>();
     for (const item of await this.store.list()) {
-      const error = this.store.rawError(item.id) ?? item.lastError;
+      const raw = this.store.rawError(item.id) ?? item.lastError;
+      // T3 Code can class a failure as a usage limit whose words do not say so.
+      const error = item.lastError === USAGE_LIMIT_LABEL && !isUsageLimitError(raw) ? USAGE_LIMIT_LABEL : raw;
       if (wanted.has(item.id) && error !== null) errors.set(item.id, error);
     }
     return errors;
@@ -1371,6 +1445,7 @@ export class HandOffTracker {
       pendingUserInput: item.pendingUserInput,
       pullRequests: item.pullRequests.map((ref) => ({ ...ref })),
       ...(item.ticketClosedAt === undefined ? {} : { ticketClosed: true }),
+      ...(item.continued !== undefined && item.status === 'failed' && item.lastError === USAGE_LIMIT_LABEL ? { limitedAgain: true } : {}),
       ...unaskedModelChange(item),
     };
   }

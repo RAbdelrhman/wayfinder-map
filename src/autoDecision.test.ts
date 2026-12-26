@@ -280,10 +280,15 @@ describe('helpers', () => {
   });
 
   it('recognises provider usage-limit errors', () => {
-    for (const message of ['You hit your usage limit', 'rate_limit_exceeded', 'Quota exceeded', 'HTTP 429', 'Too many requests']) {
+    for (const message of ['You hit your usage limit', 'rate_limit_exceeded', 'Quota exceeded', 'HTTP 429', 'Too many requests', "You've hit your 5-hour limit · resets 5:50pm (America/New_York) · out of usage credits"]) {
       expect(isUsageLimitError(message)).toBe(true);
     }
     expect(isUsageLimitError('Cannot find module')).toBe(false);
+    // These fill up one conversation or one answer, so waiting never lifts them.
+    for (const message of ["You've hit your context window limit", 'You hit your output token limit', 'Context limit reached', 'Output token limit exceeded', 'Maximum tokens limit reached']) {
+      expect(isUsageLimitError(message), message).toBe(false);
+    }
+    expect(isUsageLimitError('Usage limit reached before the context window limit')).toBe(true);
     expect(isUsageLimitError(null)).toBe(false);
   });
 

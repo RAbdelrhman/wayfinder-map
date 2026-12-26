@@ -42,6 +42,8 @@ export interface NavigationOptions {
   onStartNext?: () => void;
   /** The map-name menu's Auto map switch was flipped. */
   onAutoMapToggle?: () => void;
+  /** The map-name menu's Resume after limits switch. */
+  onAfterLimitsToggle?: () => void;
   /** The map-name menu's "Auto map settings…" link was chosen. */
   onAutoMapSettings?: () => void;
   onGallery?: (state: GalleryState) => void;
@@ -563,7 +565,7 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
       const menuMaps = snapshot?.maps.length
         ? `${startItem}<div class="menu-label">Maps in ${escapeHtml(repoLabel(repo, repositories))}</div><ul>${sidebarMaps(snapshot.maps, currentMapNumber).map((candidate) => `<li><a class="menu-item${candidate.number === currentMapNumber ? ' is-on' : ''}" href="${mapHref(repo, candidate, activeView)}"${candidate.number === currentMapNumber ? ' aria-current="page"' : ''}>${miniRing(candidate)}<span class="grow">#${String(candidate.number)} ${escapeHtml(candidate.title)}</span></a></li>`).join('')}<li><a class="menu-item nav-all-maps" href="${repoPath(repo)}">${iconName('map')}<span class="grow">All maps</span></a></li></ul>`
         : `<ul><li class="nav-tree-status">${snapshotRequests.has(repo) ? 'Loading maps…' : snapshotErrors.has(repo) ? 'Could not load maps.' : 'No maps yet'}</li></ul>`;
-      return `<div class="nav-scope-control"><button type="button" class="scope" data-nav-menu-trigger="${menuId}" aria-haspopup="true" aria-expanded="${String(openMenu === menuId)}" aria-controls="nav-menu-${menuId}"${snapshot?.maps.length ? '' : ' disabled'} aria-label="${escapeHtml(current === null ? label : `Choose a map, current is ${label}`)}" title="${escapeHtml(current === null ? label : `${label} · Choose a map`)}">${current === null ? '' : miniRing(current)}<span class="t">${escapeHtml(label)}</span>${current === null || autoMap === null ? '' : autoMapMarkHtml(autoMap.enabled)}${iconName('chevron')}</button><div class="menu nav-popover" id="nav-menu-${menuId}" data-nav-menu="${menuId}" aria-label="Maps in ${escapeHtml(repo)}"${openMenu === menuId ? '' : ' hidden'}>${menuMaps}</div></div>`;
+      return `<div class="nav-scope-control"><button type="button" class="scope" data-nav-menu-trigger="${menuId}" aria-haspopup="true" aria-expanded="${String(openMenu === menuId)}" aria-controls="nav-menu-${menuId}"${snapshot?.maps.length ? '' : ' disabled'} aria-label="${escapeHtml(current === null ? label : `Choose a map, current is ${label}`)}" title="${escapeHtml(current === null ? label : `${label} · Choose a map`)}">${current === null ? '' : miniRing(current)}<span class="t">${escapeHtml(label)}</span>${current === null || autoMap === null ? '' : autoMapMarkHtml(autoMap.enabled, autoMap.wait)}${iconName('chevron')}</button><div class="menu nav-popover" id="nav-menu-${menuId}" data-nav-menu="${menuId}" aria-label="Maps in ${escapeHtml(repo)}"${openMenu === menuId ? '' : ' hidden'}>${menuMaps}</div></div>`;
     };
     const separator = '<span class="crumb-sep" aria-hidden="true">/</span>';
     if (page === 'map' && currentRepo !== null) {
@@ -776,6 +778,11 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
       options.onAutoMapToggle?.();
       return;
     }
+    if (target.closest('[data-nav-after-limits]') !== null) {
+      event.preventDefault();
+      options.onAfterLimitsToggle?.();
+      return;
+    }
     if (target.closest('[data-nav-auto-settings]') !== null) {
       event.preventDefault();
       closeMenu(false);
@@ -896,9 +903,11 @@ export function mountNavigation(options: NavigationOptions): NavigationControlle
       renderTopbar();
     },
     setAutoMap(state) {
-      if (state?.enabled === autoMap?.enabled && state?.setUp === autoMap?.setUp && state?.tier === autoMap?.tier) return;
+      if (JSON.stringify(state) === JSON.stringify(autoMap)) return;
       autoMap = state;
+      const focused = ['[data-nav-auto-map]', '[data-nav-after-limits]'].find((name) => topbar.contains(document.activeElement) && document.activeElement?.matches(name) === true);
       renderTopbar();
+      if (focused !== undefined) topbar.querySelector<HTMLElement>(focused)?.focus();
     },
     setSnapshot(snapshot, mapNumber = currentMapNumber) {
       if (currentMapNumber !== mapNumber) prototypeCount = null;

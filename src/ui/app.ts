@@ -71,7 +71,7 @@ import {
 } from './handOffs.js';
 import { batchCardChip, handOffCap, mountStartNext } from './startNext.js';
 import type { AutoMapView } from '../autoMapService.js';
-import { AutoMapClient, autoCardMetaHtml, autoCardNote, mountAutoMapDialog } from './autoMap.js';
+import { AutoMapClient, autoCardMetaHtml, autoCardNote, mountAutoMapDialog, waitCardNote } from './autoMap.js';
 import { syncServerSettings } from './settingsSync.js';
 import {
   desktopNotificationFor,
@@ -436,6 +436,12 @@ navigation = mountNavigation({
   onAutoMapToggle() {
     autoMapDialog.toggle();
   },
+  onAfterLimitsToggle() {
+    const map = currentMap();
+    if (snapshot === null || map === null) return;
+    autoMaps.setResumeAfterLimits(snapshot.repo, map.number, !autoMaps.setting(snapshot.repo, map.number).resumeAfterLimits);
+    showAutoMap();
+  },
   onAutoMapSettings() {
     autoMapDialog.open();
   },
@@ -490,20 +496,35 @@ const autoMaps = new AutoMapClient({
       toast(`Auto map turned off on #${String(stop.mapNumber)}: ${stop.stop?.message ?? 'usage limit reached'}${stop.stop?.resetsAt == null ? '' : ` Resets ${stop.stop.resetsAt}.`} Turn it back on from the map name.`, 15000);
     }
   },
+  resumed: (maps) => {
+    const shown = currentMap()?.number;
+    const here = snapshot !== null && maps.some((map) => map.repo.toLowerCase() === snapshot?.repo.toLowerCase() && map.mapNumber === shown);
+    // Read the batch first, so the message names what really continued.
+    void startNext.refresh().then(() => {
+      const words = here ? startNext.resumedWords() : '';
+      toast(`Auto map resumed on ${maps.map((map) => `#${String(map.mapNumber)}`).join(', ')}.${words === '' ? '' : ` ${words}`}`, 12_000);
+    });
+  },
+  running: (maps) => void notificationInbox.resolveAutoMapStops(maps),
   changed: () => {
-    syncAutoMap();
-    repaintCards();
+    // A limit can stop a batch after its queue drained, when nothing polls the batches any more.
+    void startNext.refresh();
+    showAutoMap();
   },
 });
+
+/** Repaint everything that shows the auto map: the menu and mark, the cards and the topbar control. */
+function showAutoMap(): void {
+  syncAutoMap();
+  repaintCards();
+  startNext.render();
+}
 
 const autoMapDialog = mountAutoMapDialog({
   autoMaps,
   context: () => (snapshot === null || currentMap() === null ? null : { repo: snapshot.repo, mapNumber: currentMap()?.number ?? 0 }),
   cap: handOffCap,
-  onChange: () => {
-    syncAutoMap();
-    repaintCards();
-  },
+  onChange: showAutoMap,
 });
 
 /** The map-name menu's Auto map switch and mark follow the map on screen. */
@@ -513,8 +534,8 @@ function syncAutoMap(): void {
     navigation?.setAutoMap(null);
     return;
   }
-  const { enabled, setUp, tier } = autoMaps.setting(snapshot.repo, map.number);
-  navigation?.setAutoMap({ enabled, setUp, tier });
+  const { enabled, setUp, tier, resumeAfterLimits } = autoMaps.setting(snapshot.repo, map.number);
+  navigation?.setAutoMap({ enabled, setUp, tier, resumeAfterLimits, wait: autoMaps.wait(snapshot.repo, map.number) });
 }
 
 const startNext = mountStartNext({
@@ -530,6 +551,23 @@ const startNext = mountStartNext({
   },
   refreshHandOffs: () => handOffSurface.refresh(),
   toast,
+  autoMap: {
+    wait: () => {
+      const map = currentMap();
+      return snapshot === null || map === null ? null : autoMaps.wait(snapshot.repo, map.number);
+    },
+    resume: () => {
+      const map = currentMap();
+      if (snapshot !== null && map !== null) autoMaps.resume(snapshot.repo, map.number);
+    },
+    turnOff: () => {
+      const map = currentMap();
+      if (snapshot === null || map === null) return;
+      autoMaps.disable(snapshot.repo, map.number);
+      showAutoMap();
+      toast(`Auto map turned off on #${String(map.number)}. Turn it back on from the map name.`);
+    },
+  },
 });
 
 let toastTimer: number | undefined;
@@ -847,6 +885,8 @@ function nodeHtml(ticket: Ticket, position: PositionedNode): string {
   const style = STATE_STYLE[ticket.state];
   const map = currentMap();
   const handOff = ticketHandOff(map, ticket.number);
+  const queued = batchChip(ticket.number);
+  const showsHandOff = cardShowsHandOff(ticket.state, handOff, queued !== null);
   const stall = map === null ? undefined : stallOf(map, ticket.number);
   const stalled = map === null || stall === undefined ? null : stallCopy(map, ticket, stall);
   const pullRequest = map === null ? undefined : pullRequestOf(map, ticket.number);
@@ -858,14 +898,17 @@ function nodeHtml(ticket: Ticket, position: PositionedNode): string {
         ? `@${ticket.assignee}`
         : (ticket.type ?? 'untyped');
   // #125: a stall says so; otherwise the PR, its checks and review take the line `@assignee` had.
-  const autoNote = map === null || snapshot === null ? null : autoCardNote(ticket.state, ticket.type, autoMaps.setting(snapshot.repo, map.number));
+  const wait = map === null || snapshot === null ? null : autoMaps.wait(snapshot.repo, map.number);
+  const autoNote = map === null || snapshot === null ? null
+    : wait !== null ? waitCardNote(ticket.state, ticket.number, wait, new Date())
+      : autoCardNote(ticket.state, ticket.type, autoMaps.setting(snapshot.repo, map.number));
   const meta =
     stalled !== null
       ? `<span class="signal-meta">${icon(icons.CLOCK)}${escapeHtml(`Stalled · ${stalled.short}`)}</span>`
       : pullRequest !== undefined
         ? pullRequestMetaHtml(pullRequest)
         : autoNote !== null
-          ? autoCardMetaHtml(autoNote)
+          ? autoCardMetaHtml(autoNote, wait !== null)
           : escapeHtml(plainMeta);
   const signals = [
     critical ? 'on the critical path' : '',
@@ -876,11 +919,11 @@ function nodeHtml(ticket: Ticket, position: PositionedNode): string {
   return `<button type="button" class="node${ticket.state === 'done' ? ' is-done' : ''}${stalled === null ? '' : ' is-stalled'}"
     data-number="${String(ticket.number)}"
     style="--accent: var(${style.variable}); left:${String(position.x)}px; top:${String(position.y)}px; width:${String(position.width)}px; height:${String(position.height)}px"
-    aria-label="${escapeHtml(`#${String(ticket.number)} ${ticket.title}, ${style.label}${handOff === undefined ? '' : `, hand-off ${handOffPresentation(handOff).label}`}${signals.map((part) => `, ${part}`).join('')}`)}">
+    aria-label="${escapeHtml(`#${String(ticket.number)} ${ticket.title}, ${style.label}${handOff === undefined || (queued !== null && !showsHandOff) ? '' : `, hand-off ${handOffPresentation(handOff).label}`}${signals.map((part) => `, ${part}`).join('')}`)}">
     <span class="node-top">
       ${typeGlyph(ticket.type)}
       <span class="num">#${String(ticket.number)}</span>
-      ${cardShowsHandOff(ticket.state, handOff) ? handOffPill(handOff, true) : (batchChip(ticket.number) ?? stateChip(ticket.state))}
+      ${showsHandOff && handOff !== undefined ? handOffPill(handOff, true) : (queued ?? stateChip(ticket.state))}
     </span>
     <span class="title">${escapeHtml(ticket.title)}</span>
     <span class="meta">${meta}</span>
@@ -2094,9 +2137,12 @@ function renderCanvasControls(): void {
   // Panning runs this on every frame; an unchanged pointer keeps its element, so it keeps focus and still clicks.
   if (html === workPointersDrawn) return;
   workPointersDrawn = html;
+  const hadFocus = els.workPointers.contains(document.activeElement);
   const restoreFocus = rememberControlFocus(els.workPointers);
   setTrustedHtml(els.workPointers, html);
   restoreFocus();
+  // The focused pointer is gone, so focus goes to the control that always leads back to the work.
+  if (hadFocus && !els.workPointers.contains(document.activeElement)) els.zoomReset.focus({ preventScroll: true });
 }
 
 need('zoom-in').addEventListener('click', () => setZoom(zoom * 1.2));

@@ -164,7 +164,8 @@ export function handOffTransitionNotifications(
     }
     const failed = handOff.status === 'failed' || handOff.status === 'interrupted';
     const wasFailed = was?.status === 'failed' || was?.status === 'interrupted';
-    if (failed && !wasFailed && (was !== undefined || recent)) {
+    // An auto map checking a limit fails this way each time the limit still holds, and already said it stopped.
+    if (failed && !wasFailed && handOff.limitedAgain !== true && (was !== undefined || recent)) {
       notices.push(statusNotification(
         'handOffError',
         'handoff:' + handOff.id + ':failed:' + updatedAt,
@@ -292,6 +293,17 @@ export class NotificationInbox {
     if (previous?.fetchedAt !== undefined && (snapshot.fetchedAt === undefined || Date.parse(snapshot.fetchedAt) < Date.parse(previous.fetchedAt))) return;
     this.snapshots.set(snapshot.repo.toLowerCase(), snapshot);
     this.reconcile();
+  }
+
+  /** These maps' auto map runs again, so the notice that a usage limit stopped it is handled. Returns whether one was. */
+  resolveAutoMapStops(maps: ReadonlyArray<{ repo: string; mapNumber: number }>): boolean {
+    this.mergeStored();
+    const running = new Set(maps.map((map) => map.repo.toLowerCase() + '#' + String(map.mapNumber)));
+    const stale = (item: InboxNotification): boolean => item.id.startsWith('automap:') && item.resolved !== true && running.has(item.repo.toLowerCase() + '#' + String(item.mapNumber));
+    if (!this.items.some(stale)) return false;
+    this.items = this.items.map((item) => stale(item) ? { ...item, resolved: true } : item);
+    this.write();
+    return true;
   }
 
   reconcileHandOffs(records: readonly HandOffStatusDto[]): void {
@@ -422,6 +434,7 @@ export interface NotificationInboxController {
   markRead: (id: string) => Promise<void>;
   reconcileSnapshot: (snapshot: InboxSnapshot) => Promise<void>;
   reconcileHandOffs: (records: readonly HandOffStatusDto[]) => Promise<void>;
+  resolveAutoMapStops: (maps: ReadonlyArray<{ repo: string; mapNumber: number }>) => Promise<void>;
   reconcileEvent: (event: MapEvent) => Promise<void>;
 }
 
@@ -439,6 +452,7 @@ export function mountNotificationInbox(): NotificationInboxController {
     markRead(id) { return withInboxLock(() => { inbox.markRead(id); changed(); }); },
     reconcileSnapshot(snapshot) { return withInboxLock(() => { inbox.reconcileSnapshot(snapshot); changed(); }); },
     reconcileHandOffs(records) { return withInboxLock(() => { inbox.reconcileHandOffs(records); changed(); }); },
+    resolveAutoMapStops(maps) { return withInboxLock(() => { if (inbox.resolveAutoMapStops(maps)) changed(); }); },
     reconcileEvent(event) { return withInboxLock(() => { inbox.reconcileEvent(event); changed(); }); },
   };
 }

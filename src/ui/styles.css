@@ -5592,6 +5592,23 @@ textarea.input {
   overflow: hidden;
 }
 
+/* In a narrower topbar the waiting mark is as short as the ordinary one. The control beside the tabs still says when. */
+.c-automark-when {
+  display: none;
+}
+
+@container map-topbar (min-width: 1240px) {
+  .nav-map-scopes .scope .c-automark.is-waiting {
+    flex: none;
+    max-width: none;
+    white-space: nowrap;
+  }
+
+  .c-automark-when {
+    display: inline;
+  }
+}
+
 .nav-map-tabs .seg-label {
   max-width: 100px;
   overflow: hidden;
@@ -7449,6 +7466,11 @@ textarea.input {
   color: var(--state-failed);
 }
 
+.batch-trigger.is-waiting .i,
+.batch-stop.is-waiting {
+  color: var(--handoff-needs-you);
+}
+
 .batch-bar {
   display: flex;
   width: 56px;
@@ -7549,6 +7571,10 @@ textarea.input {
   color: var(--state-failed);
 }
 
+.batch-stop.is-resumed {
+  color: var(--accent-text);
+}
+
 .batch-stop p {
   display: grid;
   gap: 4px;
@@ -7557,8 +7583,19 @@ textarea.input {
   font-size: 13px;
 }
 
+.batch-stop .i {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 2px;
+}
+
 .batch-stop p span {
   color: var(--text-secondary);
+}
+
+.batch-stop p .batch-why {
+  color: var(--text-primary);
 }
 
 .batch-actions {
@@ -7593,6 +7630,17 @@ textarea.input {
   margin: 0 0 0 42px;
   color: var(--text-muted);
   font-size: 12px;
+}
+
+.c-after-limits {
+  margin: 4px 0 2px 38px;
+}
+
+.am-after-limits {
+  margin: 0 0 16px;
+  padding: 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
 }
 
 .c-setlink {
@@ -7686,6 +7734,15 @@ textarea.input {
   align-items: center;
   gap: 4px;
   color: var(--accent-text);
+}
+
+.c-automark.is-waiting {
+  background: color-mix(in srgb, var(--state-blocked) 22%, transparent);
+  color: var(--handoff-needs-you);
+}
+
+.c-automark-meta.is-waiting {
+  color: var(--handoff-needs-you);
 }
 
 .c-automark-meta .i {

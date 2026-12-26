@@ -11,6 +11,7 @@ import { rememberControlFocus } from './controlFocus.js';
 import { effortSelectHtml, findModel, liveChoice, modelSelectHtml, readChoice } from './models.js';
 import { escapeHtml } from './markdown.js';
 import { setTrustedHtml, insertTrustedHtml } from './trustedHtml.js';
+import { boxAround, fitZoom, largestWorkGroup, workCards, workOffScreen, workPointersHtml } from './workView.js';
 import { prototypeFileUrl } from '../prototypes.js';
 import { archivedMapCardHtml } from './archive.js';
 import { mountCanvasViewer } from './canvasViewer.js';
@@ -26,7 +27,9 @@ function bindings(context: Record<string, unknown>, names: string[], listeners: 
     if (ts.isFunctionDeclaration(statement)) return names.includes(statement.name?.text ?? '');
     if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) return false;
     const call = statement.expression;
-    if (!ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'addEventListener') return false;
+    if (!ts.isPropertyAccessExpression(call.expression)) return false;
+    if (call.expression.name.text === 'observe') return listeners.includes(call.expression.expression.getText(parsed).startsWith('new ResizeObserver') ? 'ResizeObserver' : '');
+    if (call.expression.name.text !== 'addEventListener') return false;
     const event = call.arguments[0];
     return event !== undefined && ts.isStringLiteral(event) && listeners.includes(`${call.expression.expression.getText(parsed)}:${event.text}`);
   }).map((statement) => statement.getText(parsed)).join('\n');
@@ -652,5 +655,82 @@ describe('the prompt preview', () => {
     for (const reply of app.replies.slice(before)) reply({ error: 'No such ticket.' }, false);
     await app.settle();
     expect(app.text()).toBe('Could not load the prompt. No such ticket.');
+  });
+});
+
+describe('the canvas view through a resize and a refresh', () => {
+  /** A map 2000 by 1000 with next tickets at its left and right ends, in a 600 by 400 view. */
+  function fixture() {
+    const window = new Window();
+    vi.stubGlobal('HTMLElement', window.HTMLElement);
+    const { document } = window;
+    setTrustedHtml(document.body, '<div id="pointers"></div><button id="zoom-reset"></button><button id="zoom-fit"></button><div id="nodes"></div><div id="edges"></div>');
+    const wrap = {
+      clientWidth: 600, clientHeight: 400, scrollLeft: 0, scrollTop: 0, hidden: false,
+      scrollTo(x: number, y: number) { wrap.scrollLeft = x; wrap.scrollTop = y; },
+    };
+    const card = (number: number, x: number) => ({ number, x, y: 100, width: 200, height: 80 });
+    const layout = { width: 2000, height: 1000, nodes: [card(11, 0), card(12, 1800)], edges: [] };
+    const tickets = [11, 12].map((number) => ({ number, title: `Ticket ${String(number)}`, state: 'frontier', type: 'task', open: true, assignee: null, blockedBy: [], openBlockers: [] }));
+    let resized = (): void => undefined;
+    const placed = vi.fn();
+    const context: Record<string, unknown> = {
+      document, zoom: 1, canvasMode: null, placedMap: 1, homedMap: 1, placedAt: { left: 0, top: 0 }, canvasPlaces: new Map(), workPointersDrawn: '', CONTROLS_HEIGHT: 60,
+      drawn: { cards: layout.nodes, work: workCards(tickets as never, layout.nodes as never) },
+      els: {
+        canvasWrap: wrap, canvasStage: {}, canvas: { style: { width: '2000px', height: '1000px' } }, tableWrap: {}, protoWrap: {},
+        workPointers: document.querySelector('#pointers'), zoomReset: document.querySelector('#zoom-reset'), fit: document.querySelector('#zoom-fit'),
+        nodes: document.querySelector('#nodes'), edges: document.querySelector('#edges'),
+      },
+      getComputedStyle: () => ({ paddingLeft: '500px', paddingTop: '300px' }),
+      currentMap: () => ({ number: 1, tickets, criticalPath: { remaining: 0 } }),
+      graphTickets: () => tickets, layoutTickets: () => layout, DEFAULT_LAYOUT: {}, nodeHtml: () => '', hideCard: () => undefined, syncHighlights: () => undefined,
+      requestAnimationFrame: placed,
+      ResizeObserver: class { constructor(callback: () => void) { resized = callback; } observe(): void { /* The test calls the callback itself. */ } },
+      boxAround, fitZoom, largestWorkGroup, workCards, workOffScreen, workPointersHtml, rememberControlFocus,
+    };
+    bindings(context, ['stageOrigin', 'paintZoom', 'visibleCanvas', 'centreCanvas', 'centreBox', 'canvasSpace', 'settleCanvas', 'showWholeMap', 'canvasMoved', 'renderCanvasControls', 'renderGraph'], ['ResizeObserver']);
+    const call = (name: string): void => (context[name] as () => void)();
+    return { context, document, wrap, layout, placed, call, resize: (width: number) => { wrap.clientWidth = width; resized(); }, fit: () => document.querySelector('#zoom-fit')?.getAttribute('aria-pressed') };
+  }
+
+  it('keeps Fit on and fitted after a resize, and off when it was off', () => {
+    const app = fixture();
+    app.call('showWholeMap');
+    const zoomed = app.context['zoom'] as number;
+    app.resize(400);
+    expect(app.fit()).toBe('true');
+    expect(app.context['zoom']).toBeLessThan(zoomed);
+
+    app.wrap.scrollLeft += 50;
+    app.call('canvasMoved');
+    expect(app.fit()).toBe('false');
+    const moved = { zoom: app.context['zoom'], left: app.wrap.scrollLeft };
+    app.resize(600);
+    expect(app.fit()).toBe('false');
+    expect({ zoom: app.context['zoom'], left: app.wrap.scrollLeft }).toEqual(moved);
+  });
+
+  it('does not move the view on a live refresh, even when the map grew', () => {
+    const app = fixture();
+    app.wrap.scrollTo(730, 210);
+    const before = { zoom: app.context['zoom'], left: app.wrap.scrollLeft, top: app.wrap.scrollTop };
+    app.call('renderGraph');
+    app.layout.width = 2400;
+    app.call('renderGraph');
+    expect({ zoom: app.context['zoom'], left: app.wrap.scrollLeft, top: app.wrap.scrollTop }).toEqual(before);
+    expect(app.placed).not.toHaveBeenCalled();
+  });
+
+  it('moves keyboard focus to the 100% button when a refresh removes the focused pointer', () => {
+    const app = fixture();
+    app.wrap.scrollTo(500, 300);
+    app.call('renderCanvasControls');
+    const pointer = app.document.querySelector<never>('[data-work-side="right"]') as unknown as HTMLElement;
+    pointer.focus();
+    app.context['drawn'] = { cards: [], work: [] };
+    app.call('renderCanvasControls');
+    expect(app.document.querySelector('[data-work-side]')).toBeNull();
+    expect(app.document.activeElement?.id).toBe('zoom-reset');
   });
 });

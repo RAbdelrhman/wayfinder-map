@@ -16,9 +16,11 @@ export interface AutoMapSetting {
   setUp: boolean;
   /** When it was last turned on. Events and batches from before that never count. */
   enabledAt: string | null;
+  /** Resume after limits: a usage limit still stops it, and it starts again by itself once the limit resets. */
+  resumeAfterLimits: boolean;
 }
 
-export const DEFAULT_AUTO_MAP: AutoMapSetting = { enabled: false, tier: 'auto', setUp: false, enabledAt: null };
+export const DEFAULT_AUTO_MAP: AutoMapSetting = { enabled: false, tier: 'auto', setUp: false, enabledAt: null, resumeAfterLimits: false };
 
 export function autoMapKey(repo: string, mapNumber: number): string {
   return `${repo.toLowerCase()}#${String(mapNumber)}`;
@@ -30,12 +32,12 @@ export function parseAutoMapSetting(value: unknown): AutoMapSetting {
   const raw = value as Record<string, unknown>;
   const tier = AUTO_MAP_TIERS.find((candidate) => candidate === raw['tier']) ?? DEFAULT_AUTO_MAP.tier;
   const enabledAt = typeof raw['enabledAt'] === 'string' && !Number.isNaN(Date.parse(raw['enabledAt'])) ? raw['enabledAt'] : null;
-  return { enabled: raw['enabled'] === true && enabledAt !== null, tier, setUp: raw['setUp'] === true, enabledAt };
+  return { enabled: raw['enabled'] === true && enabledAt !== null, tier, setUp: raw['setUp'] === true, enabledAt, resumeAfterLimits: raw['resumeAfterLimits'] === true };
 }
 
 /** The setting after the toggle or the setup dialog's confirm turned it on. */
-export function turnedOn(setting: AutoMapSetting, now: Date, tier: AutoMapTier = setting.tier): AutoMapSetting {
-  return { enabled: true, tier, setUp: true, enabledAt: now.toISOString() };
+export function turnedOn(setting: AutoMapSetting, now: Date, tier: AutoMapTier = setting.tier, resumeAfterLimits = setting.resumeAfterLimits): AutoMapSetting {
+  return { enabled: true, tier, setUp: true, enabledAt: now.toISOString(), resumeAfterLimits };
 }
 
 export function turnedOff(setting: AutoMapSetting): AutoMapSetting {
@@ -47,7 +49,8 @@ export interface AutoMapStartBody {
   map: number;
   cap: number;
   auto: true;
-  tickets: Array<{ ticket: number; tier: Tier; model: ModelChoice | null; auto?: Record<string, unknown> }>;
+  /** `continues` names the hand-off whose thread takes the ticket up again after a usage limit, instead of a new thread. */
+  tickets: Array<{ ticket: number; tier: Tier; model: ModelChoice | null; auto?: Record<string, unknown>; continues?: string; runs?: boolean }>;
 }
 
 /** The tier a ticket runs on when Auto cannot rate it, e.g. its map could not be read: Mid. */

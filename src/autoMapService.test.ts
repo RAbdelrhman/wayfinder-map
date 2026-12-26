@@ -10,8 +10,10 @@ import { autoDecisionBody, pickAuto } from './autoPick.js';
 import type { MapEvent } from './mapWatch.js';
 import type { ModelRatingResult } from './autoRater.js';
 import type { ModelCatalog, ModelChoice } from './models.js';
+import type { UsageReading } from './providerUsage.js';
 import type { DesktopNotification } from './notifications.js';
-import type { Batch, BatchItem } from './startNextRunner.js';
+import { StartNextRunner } from './startNextRunner.js';
+import type { Batch, BatchItem, TrialRun } from './startNextRunner.js';
 import type { Ticket, WayfinderMap } from './types.js';
 
 const NOW = new Date('2026-10-01T10:00:00.000Z');
@@ -867,9 +869,499 @@ describe('AutoMapService', () => {
     });
   });
 
+  describe('Resume after limits', () => {
+    const at = (time: string): Date => new Date(`2026-10-01T${time}:00.000Z`);
+    const limitedAt = (resetsAt: string | null, extra: Partial<Batch> = {}): Batch => {
+      const base = stopped({ createdAt: '2026-10-01T10:00:00.000Z', ...extra });
+      return { ...base, stop: { kind: 'usage-limit', ticketNumber: 11, message: 'Usage limit reached.', resetsAt }, items: base.items.map((item) => ({ ...item, model: SOL })) };
+    };
+
+    /** A map turned on at 10:00 with Resume after limits, whose tickets are next. `clock.now` moves time. */
+    async function resumable(extra: Partial<AutoMapServiceDeps> = {}, on = true) {
+      const clock = { now: NOW };
+      const map = { current: mapOf([ticket(11), ticket(12)]) as WayfinderMap | null };
+      const store = extra.store ?? memoryAutoMapStore();
+      const h = harness({ now: () => clock.now, loadMap: async () => map.current, retryMs: 0, store, ...extra });
+      await h.service.init();
+      await h.service.change('octo/one', 5, { op: 'enable', resumeAfterLimits: on });
+      await settle(h);
+      h.submits.length = 0;
+      const wait = () => h.service.view().maps[0]?.wait ?? null;
+      const look = async (time: string): Promise<void> => {
+        clock.now = at(time);
+        await h.service.checkWaits();
+        await settle(h);
+      };
+      const started = (): number[][] => h.submits.map(({ body }) => body.tickets.map((entry) => entry.ticket));
+      return { ...h, store, clock, map, wait, look, started };
+    }
+
+    async function settle(h: Pick<Harness, 'service'>): Promise<void> {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await h.service.flush();
+    }
+
+    it('stays off after a limit unless the switch is on', async () => {
+      const h = await resumable({}, false);
+      await h.service.usageStopped(limitedAt('2 hours'));
+      expect(h.wait()).toBeNull();
+      await h.look('23:00');
+      expect(h.service.setting('octo/one', 5).enabled).toBe(false);
+      expect(h.submits).toEqual([]);
+    });
+
+    it('stops, waits for the reset time, then starts what is next exactly once', async () => {
+      const onResume = vi.fn();
+      const h = await resumable({ onResume });
+      await h.service.usageStopped(limitedAt('1pm (UTC)'));
+      expect(h.wait()).toEqual({ at: at('13:00').toISOString(), known: true, byHand: [] });
+      expect(h.service.setting('octo/one', 5).enabled).toBe(false);
+      expect(h.watching.size).toBe(0);
+      expect(h.desktop.at(-1)?.body).toBe('A usage limit stopped auto map, which resumes by itself: #11 Ticket 11');
+
+      await h.look('12:59');
+      expect(h.submits).toEqual([]);
+      await h.look('13:01');
+      // T3 Code gets two minutes to continue its threads by itself.
+      expect(h.submits).toEqual([]);
+      await h.look('13:02');
+      await h.look('13:03');
+      expect(h.started()).toEqual([[11, 12]]);
+      expect(h.submits[0]?.body.auto).toBe(true);
+      expect(h.wait()).toBeNull();
+      expect(h.service.setting('octo/one', 5).enabled).toBe(true);
+      expect(h.watching.size).toBe(1);
+      expect(onResume).toHaveBeenCalledExactlyOnceWith('octo/one', 5, 'codex');
+      // The old stop, reported late, does not stop it again.
+      await h.service.usageStopped(limitedAt('1pm (UTC)'));
+      expect(h.service.setting('octo/one', 5).enabled).toBe(true);
+    });
+
+    it('checks every 30 minutes when the reset time is unknown or doubtful', async () => {
+      for (const text of [null, 'Monday', '9:59 AM UTC']) {
+        const h = await resumable();
+        await h.service.usageStopped(limitedAt(text));
+        expect(h.wait()).toMatchObject({ at: at('10:30').toISOString(), known: false });
+        await h.look('10:29');
+        expect(h.submits).toEqual([]);
+        await h.look('10:30');
+        expect(h.started()).toEqual([[11, 12]]);
+      }
+    });
+
+    it('waits again after a second limit, never sooner than 30 minutes, instead of looping', async () => {
+      const h = await resumable();
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.look('11:02');
+      await h.service.usageStopped(limitedAt('1 minute', { id: 'b2', createdAt: at('11:02').toISOString() }));
+      expect(h.wait()).toMatchObject({ at: at('11:32').toISOString(), known: false });
+      await h.look('11:31');
+      expect(h.submits).toHaveLength(1);
+      await h.look('11:32');
+      expect(h.submits).toHaveLength(2);
+      // A reset the provider puts further off is still taken at its word.
+      await h.service.usageStopped(limitedAt('5 hours', { id: 'b3', createdAt: at('11:32').toISOString() }));
+      expect(h.wait()).toMatchObject({ at: at('16:32').toISOString(), known: true });
+    });
+
+    it('resumes at once on Resume now, and a second click starts nothing more', async () => {
+      const h = await resumable();
+      await h.service.usageStopped(limitedAt('5 hours'));
+      await Promise.all([h.service.change('octo/one', 5, { op: 'resume' }), h.service.change('octo/one', 5, { op: 'resume' })]);
+      await settle(h);
+      expect(h.started()).toEqual([[11, 12]]);
+      await h.look('15:30');
+      expect(h.submits).toHaveLength(1);
+    });
+
+    it('does not turn on a map that is not waiting on Resume now', async () => {
+      const h = await resumable();
+      await h.service.change('octo/one', 5, { op: 'disable' });
+      await h.service.change('octo/one', 5, { op: 'resume' });
+      expect(h.service.setting('octo/one', 5).enabled).toBe(false);
+    });
+
+    it.each([
+      ['turning auto map off', { op: 'disable' }],
+      ['turning the switch off', { op: 'after-limits', on: false }],
+    ] as const)('forgets the wait on %s', async (_what, change) => {
+      const h = await resumable();
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.service.change('octo/one', 5, change);
+      expect(h.wait()).toBeNull();
+      await h.look('12:00');
+      expect(h.submits).toEqual([]);
+      expect((await h.store.load()).maps[0]?.wait).toBeNull();
+    });
+
+    it('stays off when it is turned off while the map is being read to resume', async () => {
+      let answer: (map: WayfinderMap) => void = () => undefined;
+      const h = await resumable();
+      await h.service.usageStopped(limitedAt('1 hour'));
+      const reading = new Promise<WayfinderMap>((resolve) => { answer = resolve; });
+      h.map.current = reading as unknown as WayfinderMap;
+      h.clock.now = at('11:05');
+      const looking = h.service.checkWaits();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await h.service.change('octo/one', 5, { op: 'disable' });
+      answer(mapOf([ticket(11)]));
+      await looking;
+      await settle(h);
+      expect(h.submits).toEqual([]);
+      expect(h.service.setting('octo/one', 5).enabled).toBe(false);
+    });
+
+    it('keeps the wait when only the tier changes', async () => {
+      const h = await resumable();
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.service.change('octo/one', 5, { op: 'tier', tier: 'hard' });
+      expect(h.wait()).not.toBeNull();
+    });
+
+    it('ends the wait of a map that was archived or closed', async () => {
+      const archived = await resumable({ archived: () => isArchived });
+      let isArchived = false;
+      await archived.service.usageStopped(limitedAt('1 hour'));
+      isArchived = true;
+      await archived.look('10:10');
+      expect(archived.wait()).toBeNull();
+      const closed = await resumable();
+      await closed.service.usageStopped(limitedAt('1 hour'));
+      closed.map.current = mapOf([ticket(11)], { open: false });
+      await closed.look('11:05');
+      expect(closed.wait()).toBeNull();
+      expect(closed.submits).toEqual([]);
+    });
+
+    it('survives a restart, including one after the reset time passed', async () => {
+      const first = await resumable();
+      await first.service.usageStopped(limitedAt('1 hour'));
+      first.service.close();
+      const restarted = harness({ now: () => at('18:00'), store: first.store, loadMap: async () => mapOf([ticket(11), ticket(12)]) });
+      await restarted.service.init();
+      expect(restarted.service.view().maps[0]?.wait).toMatchObject({ known: true });
+      await restarted.service.checkWaits();
+      await settle(restarted);
+      expect(restarted.submits.map(({ body }) => body.tickets.map((entry) => entry.ticket))).toEqual([[11, 12]]);
+    });
+
+    it('resumes with the stopped threads in front of what is next, and tells which provider is in doubt', async () => {
+      const threads = [{ ticket: 11, handOffId: 'h11', tier: 'hard' as const, model: SOL }];
+      const toContinue = vi.fn(async () => threads);
+      const h = await resumable({ toContinue });
+      h.map.current = mapOf([ticket(11, { state: 'claimed' }), ticket(12)]);
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.look('11:05');
+      expect(toContinue).toHaveBeenCalledWith('octo/one', h.map.current, expect.objectContaining({ providers: ['codex'] }));
+      expect(h.submits[0]?.body.tickets).toMatchObject([{ ticket: 11, continues: 'h11', tier: 'hard', model: SOL }, { ticket: 12 }]);
+      expect(h.submits[0]?.body.tickets[1]).not.toHaveProperty('continues');
+      expect(h.service.view().maps[0]).toMatchObject({ enabled: true, trying: true, wait: null });
+    });
+
+    it('waits again when a thread T3 Code continued after the reset hit the limit again', async () => {
+      let failedAgain: { resetsAt: string | null } | undefined = { resetsAt: null };
+      const h = await resumable({ toContinue: async () => [{ ticket: 11, handOffId: 'h11', tier: 'mid' as const, model: SOL, ...(failedAgain === undefined ? {} : { failedAgain }) }] });
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.look('11:05');
+      expect(h.submits).toEqual([]);
+      expect(h.wait()).toMatchObject({ at: at('11:35').toISOString(), known: false });
+      failedAgain = { resetsAt: '2 hours' };
+      await h.look('11:35');
+      expect(h.wait()).toMatchObject({ at: at('13:35').toISOString(), known: true });
+      failedAgain = undefined;
+      await h.look('13:40');
+      expect(h.submits).toHaveLength(1);
+    });
+
+    it('keeps waiting while T3 Code cannot be read, since nothing could continue', async () => {
+      let away = true;
+      const h = await resumable({ toContinue: async () => { if (away) throw new Error('offline'); return []; } });
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.look('11:05');
+      expect(h.wait()).not.toBeNull();
+      expect(h.submits).toEqual([]);
+      away = false;
+      await h.look('11:06');
+      expect(h.started()).toEqual([[11, 12]]);
+    });
+
+    it('announces a stop once however many checks fail, and drops the notice once the limit is gone', async () => {
+      const h = await resumable();
+      await h.service.usageStopped(limitedAt(null));
+      expect(h.service.view().notices).toHaveLength(1);
+      for (const time of ['10:40', '11:20', '12:00']) {
+        await h.look(time);
+        expect(h.service.view().maps[0]?.trying).toBe(true);
+        await h.service.usageStopped(limitedAt(null, { id: `b-${time}`, createdAt: at(time).toISOString() }));
+        expect(h.wait()).toMatchObject({ known: false });
+      }
+      expect(h.desktop).toHaveLength(1);
+      expect(h.service.view().notices).toHaveLength(1);
+      await h.look('12:40');
+      await h.service.trialPassed('octo/one', 5);
+      expect(h.service.view()).toMatchObject({ notices: [], maps: [{ enabled: true, trying: false, wait: null }] });
+    });
+
+    it('waits again after a restart while the first ticket was running, and is due at once', async () => {
+      const first = await resumable();
+      await first.service.usageStopped(limitedAt('1 hour'));
+      await first.look('11:05');
+      expect(first.service.view().maps[0]?.trying).toBe(true);
+      first.service.close();
+      const restarted = harness({ now: () => at('11:07'), store: first.store, loadMap: async () => mapOf([ticket(12)]) });
+      await restarted.service.init();
+      expect(restarted.service.view().maps[0]).toMatchObject({ enabled: false, trying: false, wait: { at: at('11:07').toISOString() } });
+      await restarted.service.checkWaits();
+      await settle(restarted);
+      expect(restarted.submits.map(({ body }) => body.tickets.map((entry) => entry.ticket))).toEqual([[12]]);
+    });
+
+    it('puts every map that shared the first ticket back to waiting when it hits the limit', async () => {
+      const h = await resumable();
+      await h.service.change('octo/one', 6, { op: 'enable', resumeAfterLimits: true });
+      await settle(h);
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.service.usageStopped(limitedAt('1 hour', { mapNumber: 6 }));
+      await h.look('11:05');
+      expect(h.service.view().maps.map((map) => map.trying)).toEqual([true, true]);
+      await h.service.usageStopped(limitedAt(null, { createdAt: at('11:05').toISOString() }));
+      expect(h.service.view().maps).toMatchObject([{ enabled: false, wait: { known: false } }, { enabled: false, wait: { known: false } }]);
+    });
+
+    it('puts a map back to waiting when the shared first ticket ran on another provider, whose reset time is not its own', async () => {
+      const h = await resumable();
+      await h.service.change('octo/one', 6, { op: 'enable', resumeAfterLimits: true });
+      await settle(h);
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.service.usageStopped(limitedAt('1 hour', { mapNumber: 6 }));
+      await h.look('11:05');
+      const other = limitedAt('5 hours', { createdAt: at('11:05').toISOString() });
+      await h.service.usageStopped({ ...other, items: other.items.map((item) => ({ ...item, model: { instanceId: 'claudeAgent', model: 'claude-opus-5-6' } })) });
+      expect(h.service.view().maps).toMatchObject([
+        { enabled: false, wait: { at: at('16:05').toISOString(), known: true } },
+        { enabled: false, wait: { at: at('11:35').toISOString(), known: false } },
+      ]);
+    });
+
+    describe('with the real queue, two maps and one first ticket', () => {
+      /** Maps 5 and 6 waited on Codex and resumed together. Map 5's #11 goes first, and map 6 waits for it. */
+      async function shared() {
+        const maps = new Map<number, WayfinderMap | null>([[5, mapOf([ticket(11), ticket(12)])], [6, mapOf([ticket(21), ticket(22)], { number: 6 })]]);
+        const archived = new Set<number>();
+        const started: number[] = [];
+        const runs = new Map<string, TrialRun>();
+        const errors = new Map<string, string>();
+        const link: { service?: AutoMapService; now?: () => Date } = {};
+        const runner = new StartNextRunner({
+          intervalMs: 1_000_000,
+          now: () => link.now?.() ?? NOW,
+          running: async () => [...runs.values()].filter((run) => run.status === 'running').length,
+          lastErrors: async (ids) => new Map(ids.flatMap((id) => (errors.has(id) ? [[id, errors.get(id) ?? ''] as const] : []))),
+          startTicket: async ({ item }) => {
+            started.push(item.ticketNumber);
+            const handOffId = `${String(item.ticketNumber)}-${String(started.length)}`;
+            runs.set(handOffId, { status: 'running', claimed: false });
+            return { kind: 'started', handOffId };
+          },
+          trialRun: async ({ handOffId }) => runs.get(handOffId) ?? null,
+          onUsageStop: (batch) => void link.service?.usageStopped(batch),
+          onTrialPassed: (repo, mapNumber) => void link.service?.trialPassed(repo, mapNumber),
+        });
+        const h = await resumable({
+          loadMap: async (_repo, mapNumber) => maps.get(mapNumber) ?? null,
+          archived: (_repo, mapNumber) => archived.has(mapNumber),
+          submit: async (repo, body) => {
+            if (link.service !== undefined) runner.submit({ repo, mapNumber: body.map, cap: 4, auto: true, items: body.tickets.map((entry) => ({ ticketNumber: entry.ticket, title: `Ticket ${String(entry.ticket)}`, tier: 'mid' as const, model: SOL })) });
+            return { ok: true, error: null };
+          },
+          onResume: (repo, mapNumber, provider) => runner.beginTrial(repo, mapNumber, provider),
+          onTrialEnd: (repo, mapNumber) => runner.endTrial(repo, mapNumber),
+        });
+        await h.service.change('octo/one', 6, { op: 'enable', resumeAfterLimits: true });
+        await settle(h);
+        link.service = h.service;
+        link.now = () => h.clock.now;
+        await h.service.usageStopped(limitedAt('1 hour'));
+        await h.service.usageStopped(limitedAt('1 hour', { mapNumber: 6 }));
+        /** Passes the time in the steps the queue would look at. */
+        const pass = async (seconds: number): Promise<void> => {
+          for (let gone = 0; gone < seconds; gone += 10) {
+            h.clock.now = new Date(h.clock.now.getTime() + 10_000);
+            await runner.tick();
+          }
+          await settle(h);
+        };
+        const fail = (ticketNumber: number): void => {
+          for (const [id, run] of runs) {
+            if (!id.startsWith(`${String(ticketNumber)}-`) || run.status !== 'running') continue;
+            errors.set(id, "You've hit your usage limit");
+            runs.set(id, { status: 'failed', claimed: false });
+          }
+        };
+        const view = (mapNumber: number) => h.service.view().maps.find((map) => map.mapNumber === mapNumber);
+        await h.look('11:05');
+        await pass(10);
+        expect(started).toEqual([11]);
+        expect([view(5)?.trying, view(6)?.trying]).toEqual([true, true]);
+        return { ...h, maps, archived, started, pass, fail, view };
+      }
+
+      it.each([
+        { name: 'turned off', then: async (h: Awaited<ReturnType<typeof shared>>) => h.service.change('octo/one', 5, { op: 'disable' }), order: [11, 21] },
+        { name: 'told not to resume after limits', then: async (h: Awaited<ReturnType<typeof shared>>) => h.service.change('octo/one', 5, { op: 'after-limits', on: false }), order: [11] },
+        { name: 'archived', then: async (h: Awaited<ReturnType<typeof shared>>) => void h.archived.add(5), order: [11] },
+        { name: 'deleted', then: async (h: Awaited<ReturnType<typeof shared>>) => void h.maps.set(5, null), order: [11] },
+      ])('keeps the other map going when the map whose ticket went first is $name and the limit still holds', async ({ then, order }) => {
+        const h = await shared();
+        await then(h);
+        await h.pass(20);
+        expect(h.started).toEqual(order);
+        for (const ticketNumber of order) h.fail(ticketNumber);
+        await h.pass(20);
+        expect(h.view(6)).toMatchObject({ enabled: false, trying: false });
+        expect(h.view(6)?.wait).not.toBeNull();
+        expect(h.started).toEqual(order);
+        // The limit is gone at the next check, so the other map's tickets all start.
+        h.clock.now = new Date(h.clock.now.getTime() + 31 * 60_000);
+        await h.service.checkWaits();
+        await settle(h);
+        await h.pass(180);
+        expect(h.view(6)).toMatchObject({ enabled: true, trying: false, wait: null });
+        expect(h.started.slice(order.length)).toEqual([21, 22]);
+      });
+    });
+
+    it('sends the held tickets back when the map is turned off while the first one runs', async () => {
+      const onTrialEnd = vi.fn();
+      const h = await resumable({ onTrialEnd });
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.look('11:05');
+      await h.service.change('octo/one', 5, { op: 'disable' });
+      expect(onTrialEnd).toHaveBeenCalledExactlyOnceWith('octo/one', 5);
+      expect(h.service.view().maps[0]).toMatchObject({ enabled: false, trying: false, wait: null });
+    });
+
+    it('looks at the clock by itself, and stops looking once closed', async () => {
+      const h = await resumable({ waitCheckMs: 5 });
+      await h.service.usageStopped(limitedAt('1 hour'));
+      h.clock.now = at('11:05');
+      await vi.waitFor(() => expect(h.service.setting('octo/one', 5).enabled).toBe(true));
+      const closed = await resumable({ waitCheckMs: 5 });
+      await closed.service.usageStopped(limitedAt('1 hour'));
+      closed.service.close();
+      closed.clock.now = at('11:05');
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(closed.service.setting('octo/one', 5).enabled).toBe(false);
+    });
+
+    it('checks in 30 minutes when the clock goes back, since the time it worked out means nothing now', async () => {
+      const h = await resumable();
+      h.clock.now = at('20:00');
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.look('12:00');
+      expect(h.wait()).toMatchObject({ at: at('12:30').toISOString(), known: false });
+      await h.look('12:30');
+      expect(h.submits).toHaveLength(1);
+    });
+
+    it('keeps waiting while the map cannot be read, as just after the computer wakes, then resumes', async () => {
+      let offline = false;
+      const h = await resumable({ loadMap: async () => { if (offline) throw new Error('offline'); return mapOf([ticket(11)]); } });
+      await h.service.usageStopped(limitedAt('1 hour'));
+      offline = true;
+      await h.look('11:05');
+      expect(h.wait()).toMatchObject({ at: at('11:00').toISOString(), known: true });
+      offline = false;
+      await h.look('11:06');
+      expect(h.started()).toEqual([[11]]);
+    });
+
+    it('ends the wait of a map that is gone from its repository, once a second look agrees', async () => {
+      const h = await resumable();
+      await h.service.usageStopped(limitedAt('1 hour'));
+      h.map.current = null;
+      await h.look('11:05');
+      expect(h.wait()).not.toBeNull();
+      await h.look('11:06');
+      expect(h.wait()).toBeNull();
+      expect(h.service.setting('octo/one', 5).enabled).toBe(false);
+      expect(h.submits).toEqual([]);
+    });
+
+    it("takes the reset time from the provider's own usage data when the error has none", async () => {
+      const usageReading = vi.fn(async (): Promise<UsageReading> => ({ state: 'limited', observedAt: at('10:00').toISOString(), resetsAt: at('14:00').getTime() }));
+      const h = await resumable({ usageReading });
+      await h.service.usageStopped(limitedAt(null));
+      expect(usageReading).toHaveBeenCalledWith('codex');
+      expect(h.wait()).toMatchObject({ at: at('14:00').toISOString(), known: true });
+    });
+
+    it('starts nothing at a check while the provider still reads limited', async () => {
+      const reading: UsageReading = { state: 'limited', observedAt: at('10:00').toISOString(), resetsAt: at('14:00').getTime() };
+      const h = await resumable({ usageReading: async () => reading });
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.look('11:05');
+      expect(h.submits).toEqual([]);
+      expect(h.wait()).toMatchObject({ at: at('14:00').toISOString(), known: true });
+      await h.look('14:02');
+      expect(h.submits).toHaveLength(1);
+    });
+
+    it('resumes several maps that wait on one provider, and leaves one waiting on another provider', async () => {
+      const h = await resumable();
+      for (const mapNumber of [6, 7]) await h.service.change('octo/one', mapNumber, { op: 'enable', resumeAfterLimits: true });
+      await settle(h);
+      h.submits.length = 0;
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.service.usageStopped(limitedAt('1 hour', { mapNumber: 6 }));
+      const claude = limitedAt('3 hours', { mapNumber: 7 });
+      await h.service.usageStopped({ ...claude, items: claude.items.map((item) => ({ ...item, model: { instanceId: 'claudeAgent', model: 'opus' } })) });
+      await h.look('11:02');
+      expect(h.submits.map(({ body }) => body.map).sort()).toEqual([5, 6]);
+      await h.look('13:02');
+      expect(h.submits.map(({ body }) => body.map).sort()).toEqual([5, 6, 7]);
+    });
+
+    it('waits for the later reset when two providers stop one map, with one notice', async () => {
+      const h = await resumable();
+      await h.service.usageStopped(limitedAt('1 hour'));
+      const claude = limitedAt('3 hours', { id: 'b2' });
+      await h.service.usageStopped({ ...claude, items: claude.items.map((item) => ({ ...item, model: { instanceId: 'claudeAgent', model: 'opus' } })) });
+      expect(h.wait()).toMatchObject({ at: at('13:00').toISOString() });
+      expect(h.service.view().notices).toHaveLength(1);
+    });
+
+    it('never resumes a batch the user confirmed, before or after the stop, even across a restart', async () => {
+      const byHand: number[] = [];
+      const h = await resumable({ handledByHand: () => byHand });
+      await h.service.usageStopped(limitedAt('1 hour'));
+      byHand.push(12);
+      await h.service.usageStopped(limitedAt('1 hour', { id: 'hand', auto: false }));
+      expect(h.wait()?.byHand).toEqual([12]);
+      h.service.close();
+      const restarted = harness({ now: () => at('11:05'), store: h.store, loadMap: async () => mapOf([ticket(11), ticket(12)]) });
+      await restarted.service.init();
+      await restarted.service.checkWaits();
+      await settle(restarted);
+      expect(restarted.submits.map(({ body }) => body.tickets.map((entry) => entry.ticket))).toEqual([[11]]);
+    });
+
+    it('starts nothing when another Wayfinder process already ended the wait', async () => {
+      const h = await resumable();
+      await h.service.usageStopped(limitedAt('1 hour'));
+      const state = await h.store.load();
+      const [entry] = state.maps;
+      if (entry === undefined) throw new Error('No entry saved');
+      await h.store.save({ ...state, maps: [{ ...entry, wait: null, updatedAt: at('10:20').toISOString() }] });
+      await h.look('11:05');
+      expect(h.submits).toEqual([]);
+      expect(h.wait()).toBeNull();
+    });
+  });
+
   describe('settings', () => {
     it('is off, set to Auto and not set up for a map nobody touched', () => {
-      expect(harness().service.setting('octo/one', 5)).toEqual({ enabled: false, tier: 'auto', setUp: false, enabledAt: null });
+      expect(harness().service.setting('octo/one', 5)).toEqual({ enabled: false, tier: 'auto', setUp: false, enabledAt: null, resumeAfterLimits: false });
     });
 
     it('changes the tier of a map without turning it on or off', async () => {
@@ -891,7 +1383,7 @@ describe('AutoMapService', () => {
 
     it('imports a setting the browser kept only for a map the server has none for', async () => {
       const h = harness();
-      const kept = { enabled: true, tier: 'hard' as const, setUp: true, enabledAt: '2026-09-30T08:00:00.000Z' };
+      const kept = { enabled: true, tier: 'hard' as const, setUp: true, enabledAt: '2026-09-30T08:00:00.000Z', resumeAfterLimits: false };
       await h.service.change('octo/one', 5, { op: 'import', setting: kept });
       expect(h.service.setting('octo/one', 5)).toEqual(kept);
       expect([...h.watching.keys()]).toEqual(['octo/one#5']);
@@ -927,8 +1419,12 @@ describe('parseAutoMapChange', () => {
     expect(parseAutoMapChange({ op: 'tier' })).toBeNull();
     expect(parseAutoMapChange({ op: 'import', setting: { enabled: true, tier: 'mid', setUp: true, enabledAt: '2026-09-30T08:00:00.000Z' } })).toEqual({
       op: 'import',
-      setting: { enabled: true, tier: 'mid', setUp: true, enabledAt: '2026-09-30T08:00:00.000Z' },
+      setting: { enabled: true, tier: 'mid', setUp: true, enabledAt: '2026-09-30T08:00:00.000Z', resumeAfterLimits: false },
     });
+    expect(parseAutoMapChange({ op: 'enable', resumeAfterLimits: true })).toEqual({ op: 'enable', resumeAfterLimits: true });
+    expect(parseAutoMapChange({ op: 'after-limits', on: true })).toEqual({ op: 'after-limits', on: true });
+    expect(parseAutoMapChange({ op: 'after-limits' })).toBeNull();
+    expect(parseAutoMapChange({ op: 'resume' })).toEqual({ op: 'resume' });
     expect(parseAutoMapChange({ op: 'nope' })).toBeNull();
     expect(parseAutoMapChange(null)).toBeNull();
   });
