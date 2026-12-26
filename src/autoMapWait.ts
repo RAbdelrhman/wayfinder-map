@@ -4,8 +4,8 @@ import type { UsageReading } from './providerUsage.js';
 
 /** With no reset time to go by, how often the limit is checked. Also the least time between two resumes by itself. */
 export const RECHECK_MS = 30 * 60_000;
-/** A provider names its reset to the minute, so a known time gets a minute's grace. */
-const GRACE_MS = 60_000;
+/** T3 Code continues a stopped thread by itself seconds after the reset. A known time gets this long, so that has happened and shows. */
+const GRACE_MS = 2 * 60_000;
 /** A clock further back than this since the last look was changed, not corrected by a time server. */
 const CLOCK_SLACK_MS = 60_000;
 

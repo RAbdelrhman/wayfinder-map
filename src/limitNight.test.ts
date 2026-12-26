@@ -60,6 +60,8 @@ class World {
   readonly keys = new Set<string>();
   limit: { from: number; until: number; says: string } = { from: Infinity, until: Infinity, says: "You've hit your usage limit" };
   refuse = false;
+  /** When T3 Code continues every stopped thread by itself. */
+  resumesAt = Infinity;
   work = 12 * MINUTE;
   /** How often the server has read T3 Code. */
   reads = 0;
@@ -74,6 +76,10 @@ class World {
 
   advance(): void {
     const now = Date.now();
+    if (now >= this.resumesAt) {
+      this.resumesAt = Infinity;
+      for (const thread of this.threads) if (thread.runs.at(-1)?.status === 'failed') thread.runs.push({ id: `limit-resume:${thread.id}`, status: 'running', startedAt: now });
+    }
     for (const thread of this.threads) {
       const run = thread.runs.at(-1);
       if (run?.status !== 'running') continue;
@@ -175,6 +181,7 @@ interface AutoMapReply {
 describe('a night with a usage limit', () => {
   let directory = '';
   const servers: Server[] = [];
+  const stores: HandOffStore[] = [];
 
   beforeEach(async () => {
     directory = await mkdtemp(join(tmpdir(), 'wf-limit-'));
@@ -184,6 +191,8 @@ describe('a night with a usage limit', () => {
     for (const server of servers.splice(0)) await close(server);
     vi.useRealTimers();
     await new Promise((resolve) => setTimeout(resolve, 100));
+    // This waits its turn behind a save that was still under way.
+    for (const store of stores.splice(0)) await store.acknowledge('none');
     await rm(directory, { recursive: true, force: true, maxRetries: 3 });
   });
 
@@ -204,6 +213,8 @@ describe('a night with a usage limit', () => {
     };
     const get = async (path: string): Promise<unknown> => (await fetch(`${url}${path}`, { headers: { origin: url } })).json();
     const boot = async (): Promise<void> => {
+      const handOffStore = new HandOffStore({ filePath: file ? join(directory, 'hand-offs.json') : null });
+      stores.push(handOffStore);
       const running = await startServer({
         config: { repo: null, cwd: process.cwd(), port: 0, host: '127.0.0.1', mapLabel: 'wayfinder:map', typePrefix: 'wayfinder:', promptFile: null, open: false },
         repo: null,
@@ -224,7 +235,7 @@ describe('a night with a usage limit', () => {
           },
           readPullRequests: async () => ({ byTicket: new Map(), lastCommits: new Map(), rateLimit: null }),
         }, { intervalMs: 5 }),
-        handOffStore: new HandOffStore({ filePath: file ? join(directory, 'hand-offs.json') : null }),
+        handOffStore,
         autoMapStore: store,
         autoMapBatchMs: 2,
         autoMapWaitCheckMs: 5,
@@ -334,6 +345,34 @@ describe('a night with a usage limit', () => {
     expect(reasons.get(13)).toBe('T3 Code continues its thread by itself.');
   }, 120_000);
 
+  it('takes on the threads T3 Code continued first, posts nothing, and starts new work in the slots left', async () => {
+    const h = await night([...CLAIMED, 15]);
+    h.world.limit = known();
+    h.world.resumesAt = START + 121 * MINUTE;
+    await h.until(125 * MINUTE);
+    expect((await h.handOffs()).map((item) => item.status)).toEqual(['running', 'running', 'running', 'running']);
+    expect((await h.batch())?.items.map((item) => [item.ticketNumber, item.status])).toEqual([[11, 'started'], [12, 'started'], [13, 'started'], [14, 'started'], [15, 'queued']]);
+    await h.until(130 * MINUTE);
+    expect(await h.autoMap()).toMatchObject({ notices: [], maps: [{ enabled: true, trying: false }] });
+    expect(h.world.live()).toBe(4);
+    await h.until(3 * HOUR);
+    expect(messages(h.world)).toEqual([0, 0, 0, 0, 0]);
+    expect(h.counts()).toEqual({ threads: 5, worktrees: 5, done: 5 });
+  }, 120_000);
+
+  it('waits again when the threads T3 Code continued hit the limit again at once', async () => {
+    const h = await night([...CLAIMED, 15]);
+    h.world.limit = { ...known(), until: START + 126 * MINUTE };
+    h.world.resumesAt = START + 121 * MINUTE;
+    await h.until(125 * MINUTE);
+    expect((await h.autoMap()).maps[0]).toMatchObject({ enabled: false, trying: false });
+    expect((await h.autoMap()).maps[0]?.wait).not.toBeNull();
+    expect(messages(h.world)).toEqual([0, 0, 0, 0]);
+    await h.until(8 * HOUR);
+    expect(messages(h.world)).toEqual([1, 1, 1, 1, 0]);
+    expect(h.counts()).toEqual({ threads: 5, worktrees: 5, done: 5 });
+  }, 120_000);
+
   it('leaves a thread that refuses the message failed, and opens no second one', async () => {
     const h = await night([...CLAIMED, 15]);
     h.world.limit = known();
@@ -362,10 +401,10 @@ describe('a night with a usage limit', () => {
   it('continues the same threads once more after a second limit cut them off', async () => {
     const h = await night(CLAIMED);
     h.world.limit = known();
-    await h.until(127 * MINUTE);
+    await h.until(129 * MINUTE);
     expect(messages(h.world)).toEqual([1, 1, 1, 1]);
     expect((await h.handOffs()).map((item) => item.status)).toEqual(['running', 'running', 'running', 'running']);
-    h.world.limit = limitAfter(127 * MINUTE, 180 * MINUTE, "You've hit your 5-hour limit · resets in 55 minutes");
+    h.world.limit = limitAfter(129 * MINUTE, 180 * MINUTE, "You've hit your 5-hour limit · resets in 55 minutes");
     await h.until(140 * MINUTE);
     expect((await h.autoMap()).maps[0]?.wait).toMatchObject({ known: true });
     await h.until(5 * HOUR);

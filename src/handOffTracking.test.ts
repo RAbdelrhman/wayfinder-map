@@ -1505,6 +1505,22 @@ describe('continuing a thread after a usage limit', () => {
     expect(await never.now()).toMatchObject({ status: 'failed' });
   });
 
+  it('notes when the thread went on without Wayfinder, even if that run failed before it was seen', async () => {
+    const running = { id: 'thread-1', status: 'running', pendingRuntimeRequest: null, latestRunId: 'run-2' };
+    for (const seen of [running, failed('run-2')]) {
+      const h = await stopped();
+      await h.see(failed('run-1'));
+      expect((await h.now())?.resumed).toBeUndefined();
+      h.clock.now += 60_000;
+      await h.see(seen);
+      expect((await h.now())?.resumed).toBe('2026-10-01T12:01:00.000Z');
+    }
+    const own = await stopped();
+    await own.store.markContinued(own.id);
+    await own.see(running);
+    expect((await own.now())?.resumed).toBeUndefined();
+  });
+
   it('keeps who started it and the failed run across a restart, and drops what is odd', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'wayfinder-continue-'));
     try {

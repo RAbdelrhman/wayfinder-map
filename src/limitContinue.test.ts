@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import { USAGE_LIMIT_LABEL } from './handOffTracking.js';
 import type { StoredHandOff } from './handOffTracking.js';
-import { continueKey, stoppedByLimit, threadMotion } from './limitContinue.js';
+import { continueKey, failedAgain, stoppedByLimit, threadMotion } from './limitContinue.js';
 import type { Ticket, WayfinderMap } from './types.js';
 
+const SINCE = '2026-10-01T10:30:00.000Z';
 const SOL = { instanceId: 'codex', model: 'gpt-5.6-sol' };
 
 type Extra = { [Key in keyof StoredHandOff]?: StoredHandOff[Key] | undefined };
@@ -23,7 +24,7 @@ function map(...tickets: Array<[number, Ticket['state']]>): Pick<WayfinderMap, '
 }
 
 describe('stoppedByLimit', () => {
-  const numbers = (handOffs: StoredHandOff[], on = map([11, 'claimed']), providers = ['codex']): Array<number | null> => stoppedByLimit(handOffs, 'Octo/One', on, providers).map((item) => item.ticketNumber);
+  const numbers = (handOffs: StoredHandOff[], on = map([11, 'claimed']), providers = ['codex']): Array<number | null> => stoppedByLimit(handOffs, 'Octo/One', on, { providers, since: SINCE }).map((item) => item.ticketNumber);
 
   it('picks the claimed and the unclaimed tickets a limit of this provider stopped', () => {
     expect(numbers([handOff(11), handOff(12)], map([11, 'claimed'], [12, 'frontier']))).toEqual([11, 12]);
@@ -51,8 +52,27 @@ describe('stoppedByLimit', () => {
   it('goes by the newest thread of a ticket, and leaves a ticket where any thread is live', () => {
     const later = { id: 'later', threadId: 'later', createdAt: '2026-10-01T10:40:00.000Z' };
     expect(numbers([handOff(11), handOff(11, { ...later, autoMap: undefined })])).toEqual([]);
-    expect(stoppedByLimit([handOff(11), handOff(11, later)], 'octo/one', map([11, 'claimed']), ['codex']).map((item) => item.id)).toEqual(['later']);
+    expect(stoppedByLimit([handOff(11), handOff(11, later)], 'octo/one', map([11, 'claimed']), { providers: ['codex'], since: SINCE }).map((item) => item.id)).toEqual(['later']);
     expect(numbers([handOff(11, { status: 'running', terminalAt: null }), handOff(11, later)])).toEqual([]);
+  });
+});
+
+describe('a thread T3 Code continued by itself', () => {
+  const live = { status: 'running' as const, lastError: null, terminalAt: null };
+  it('counts as continued when that was since the map stopped, and comes first', () => {
+    const on = map([11, 'claimed'], [12, 'claimed']);
+    const pick = (resumed: string) => stoppedByLimit([handOff(11), handOff(12, { ...live, resumed })], 'octo/one', on, { providers: ['codex'], since: SINCE }).map((item) => item.ticketNumber);
+    expect(pick('2026-10-01T12:00:07.000Z')).toEqual([12, 11]);
+    expect(pick('2026-10-01T09:00:00.000Z')).toEqual([11]);
+  });
+
+  it('shows the limit is still there only when it failed again after the reset', () => {
+    const wait = { at: '2026-10-01T12:00:00.000Z', known: true, since: SINCE };
+    expect(failedAgain(handOff(11, { resumed: '2026-10-01T12:00:07.000Z' }), wait)).toBe(true);
+    expect(failedAgain(handOff(11, { resumed: '2026-10-01T11:00:00.000Z' }), wait)).toBe(false);
+    expect(failedAgain(handOff(11, { resumed: '2026-10-01T11:00:00.000Z' }), { ...wait, known: false })).toBe(true);
+    expect(failedAgain(handOff(11, { ...live, resumed: '2026-10-01T12:00:07.000Z' }), wait)).toBe(false);
+    expect(failedAgain(handOff(11), wait)).toBe(false);
   });
 });
 
@@ -78,8 +98,8 @@ describe('threadMotion', () => {
     ['a message queued behind the failure', thread([['b', 'failed'], ['c', 'queued']]), 'queued'],
     ['a run that finished since', thread([['a', 'failed'], ['b', 'completed']]), 'finished'],
     ['T3 Code continuing it at the reset', thread([['b', 'failed']], armed('2026-10-01T12:05:00.000Z')), 'continues-itself'],
-    ['T3 Code about to continue it just after the reset', thread([['b', 'failed']], armed('2026-10-01T11:55:00.000Z')), 'continues-itself'],
-    ['a continue of T3 Code that never came', thread([['b', 'failed']], armed('2026-10-01T11:00:00.000Z')), 'stopped'],
+    ['T3 Code about to continue it just after the reset', thread([['b', 'failed']], armed('2026-10-01T11:59:00.000Z')), 'continues-itself'],
+    ['a continue of T3 Code that never came', thread([['b', 'failed']], armed('2026-10-01T11:58:00.000Z')), 'stopped'],
     ['a reset T3 Code shows without continuing', thread([['b', 'failed']], armed('2026-10-01T12:05:00.000Z', { autoResume: false })), 'stopped'],
     ['a continue armed for an older run', thread([['b', 'failed']], armed('2026-10-01T12:05:00.000Z', { runId: 'a' })), 'stopped'],
     ['a server that shows no runs', { thread: {} }, 'stopped'],

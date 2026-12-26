@@ -921,7 +921,10 @@ describe('AutoMapService', () => {
       await h.look('12:59');
       expect(h.submits).toEqual([]);
       await h.look('13:01');
+      // T3 Code gets two minutes to continue its threads by itself.
+      expect(h.submits).toEqual([]);
       await h.look('13:02');
+      await h.look('13:03');
       expect(h.started()).toEqual([[11, 12]]);
       expect(h.submits[0]?.body.auto).toBe(true);
       expect(h.wait()).toBeNull();
@@ -948,16 +951,16 @@ describe('AutoMapService', () => {
     it('waits again after a second limit, never sooner than 30 minutes, instead of looping', async () => {
       const h = await resumable();
       await h.service.usageStopped(limitedAt('1 hour'));
-      await h.look('11:01');
-      await h.service.usageStopped(limitedAt('1 minute', { id: 'b2', createdAt: at('11:01').toISOString() }));
-      expect(h.wait()).toMatchObject({ at: at('11:31').toISOString(), known: false });
-      await h.look('11:30');
-      expect(h.submits).toHaveLength(1);
+      await h.look('11:02');
+      await h.service.usageStopped(limitedAt('1 minute', { id: 'b2', createdAt: at('11:02').toISOString() }));
+      expect(h.wait()).toMatchObject({ at: at('11:32').toISOString(), known: false });
       await h.look('11:31');
+      expect(h.submits).toHaveLength(1);
+      await h.look('11:32');
       expect(h.submits).toHaveLength(2);
       // A reset the provider puts further off is still taken at its word.
-      await h.service.usageStopped(limitedAt('5 hours', { id: 'b3', createdAt: at('11:31').toISOString() }));
-      expect(h.wait()).toMatchObject({ at: at('16:31').toISOString(), known: true });
+      await h.service.usageStopped(limitedAt('5 hours', { id: 'b3', createdAt: at('11:32').toISOString() }));
+      expect(h.wait()).toMatchObject({ at: at('16:32').toISOString(), known: true });
     });
 
     it('resumes at once on Resume now, and a second click starts nothing more', async () => {
@@ -1048,10 +1051,25 @@ describe('AutoMapService', () => {
       h.map.current = mapOf([ticket(11, { state: 'claimed' }), ticket(12)]);
       await h.service.usageStopped(limitedAt('1 hour'));
       await h.look('11:05');
-      expect(toContinue).toHaveBeenCalledWith('octo/one', h.map.current, ['codex']);
+      expect(toContinue).toHaveBeenCalledWith('octo/one', h.map.current, expect.objectContaining({ providers: ['codex'] }));
       expect(h.submits[0]?.body.tickets).toMatchObject([{ ticket: 11, continues: 'h11', tier: 'hard', model: SOL }, { ticket: 12 }]);
       expect(h.submits[0]?.body.tickets[1]).not.toHaveProperty('continues');
       expect(h.service.view().maps[0]).toMatchObject({ enabled: true, trying: true, wait: null });
+    });
+
+    it('waits again when a thread T3 Code continued after the reset hit the limit again', async () => {
+      let failedAgain: { resetsAt: string | null } | undefined = { resetsAt: null };
+      const h = await resumable({ toContinue: async () => [{ ticket: 11, handOffId: 'h11', tier: 'mid' as const, model: SOL, ...(failedAgain === undefined ? {} : { failedAgain }) }] });
+      await h.service.usageStopped(limitedAt('1 hour'));
+      await h.look('11:05');
+      expect(h.submits).toEqual([]);
+      expect(h.wait()).toMatchObject({ at: at('11:35').toISOString(), known: false });
+      failedAgain = { resetsAt: '2 hours' };
+      await h.look('11:35');
+      expect(h.wait()).toMatchObject({ at: at('13:35').toISOString(), known: true });
+      failedAgain = undefined;
+      await h.look('13:40');
+      expect(h.submits).toHaveLength(1);
     });
 
     it('keeps waiting while T3 Code cannot be read, since nothing could continue', async () => {
@@ -1181,7 +1199,7 @@ describe('AutoMapService', () => {
       await h.look('11:05');
       expect(h.submits).toEqual([]);
       expect(h.wait()).toMatchObject({ at: at('14:00').toISOString(), known: true });
-      await h.look('14:01');
+      await h.look('14:02');
       expect(h.submits).toHaveLength(1);
     });
 
@@ -1194,9 +1212,9 @@ describe('AutoMapService', () => {
       await h.service.usageStopped(limitedAt('1 hour', { mapNumber: 6 }));
       const claude = limitedAt('3 hours', { mapNumber: 7 });
       await h.service.usageStopped({ ...claude, items: claude.items.map((item) => ({ ...item, model: { instanceId: 'claudeAgent', model: 'opus' } })) });
-      await h.look('11:01');
+      await h.look('11:02');
       expect(h.submits.map(({ body }) => body.map).sort()).toEqual([5, 6]);
-      await h.look('13:01');
+      await h.look('13:02');
       expect(h.submits.map(({ body }) => body.map).sort()).toEqual([5, 6, 7]);
     });
 

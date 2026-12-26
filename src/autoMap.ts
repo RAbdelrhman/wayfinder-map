@@ -50,7 +50,7 @@ export interface AutoMapStartBody {
   cap: number;
   auto: true;
   /** `continues` names the hand-off whose thread takes the ticket up again after a usage limit, instead of a new thread. */
-  tickets: Array<{ ticket: number; tier: Tier; model: ModelChoice | null; auto?: Record<string, unknown>; continues?: string }>;
+  tickets: Array<{ ticket: number; tier: Tier; model: ModelChoice | null; auto?: Record<string, unknown>; continues?: string; runs?: boolean }>;
 }
 
 /** The tier a ticket runs on when Auto cannot rate it, e.g. its map could not be read: Mid. */

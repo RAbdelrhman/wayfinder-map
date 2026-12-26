@@ -674,6 +674,38 @@ describe('StartNextRunner after a usage limit', () => {
     expect(h.usageStops).toEqual([]);
   });
 
+  it('takes on threads that run already without a free slot, and lets one of them be the trial', async () => {
+    const h = trials();
+    for (const id of ['a', 'b']) h.runs.set(id, { status: 'running', claimed: true });
+    h.outcomes.set(1, { kind: 'started', handOffId: 'a' });
+    h.outcomes.set(2, { kind: 'started', handOffId: 'b' });
+    h.runner.beginTrial('o/r', 5, 'codex');
+    h.auto(5, [solItem(1, { continues: 'a', runs: true }), solItem(2, { continues: 'b', runs: true }), solItem(3)], 2);
+    await h.runner.tick();
+    expect(h.runner.snapshot()[0]?.items.map((entry) => entry.status)).toEqual(['started', 'started', 'queued']);
+    await h.wait(130);
+    expect(h.passed).toEqual(['o/r#5']);
+    expect(h.started).toEqual([]);
+    h.runs.set('a', { status: 'finished', claimed: true });
+    await h.wait(5);
+    expect(h.started).toEqual(['5/3']);
+  });
+
+  it('waits again when the thread T3 Code continued fails during the trial, and queues one that stopped before it was taken on', async () => {
+    const h = trials();
+    h.runs.set('a', { status: 'running', claimed: true });
+    h.outcomes.set(1, { kind: 'started', handOffId: 'a' });
+    h.outcomes.set(2, { kind: 'stopped-again' });
+    h.runner.beginTrial('o/r', 5, 'codex');
+    h.auto(5, [solItem(1, { continues: 'a', runs: true }), solItem(2, { continues: 'b', runs: true })]);
+    await h.runner.tick();
+    expect(h.runner.snapshot()[0]?.items.map((entry) => entry.status)).toEqual(['started', 'queued']);
+    h.fail('a');
+    await h.wait(5);
+    expect(h.usageStops).toHaveLength(1);
+    expect(h.runner.snapshot()[0]?.items.map((entry) => entry.status)).toEqual(['started', 'back-to-next']);
+  });
+
   it('shares one trial between maps that waited on the same provider', async () => {
     const h = trials();
     for (const mapNumber of [5, 6]) h.runner.beginTrial('o/r', mapNumber, 'codex');

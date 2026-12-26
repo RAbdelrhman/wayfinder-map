@@ -1,32 +1,42 @@
 import { isLiveHandOff } from './handOffLiveness.js';
 import { USAGE_LIMIT_LABEL } from './handOffTracking.js';
 import type { StoredHandOff } from './handOffTracking.js';
+import type { AutoMapWait } from './autoMapWait.js';
 import type { WayfinderMap } from './types.js';
 
 /* Continuing the T3 Code threads a usage limit stopped, once the limit resets. Pure: which hand-offs, and whether a thread still waits for a message. */
 
 export const CONTINUE_MESSAGE = 'The usage limit has reset. Continue this ticket from where you stopped. Check git status first and keep the work already there.';
 
-/** T3 Code sends its own "Continue where you left off." this soon after a reset, so an armed one older than this will not come. */
-const OWN_CONTINUE_LATE_MS = 10 * 60_000;
+/** T3 Code sends its own "Continue where you left off." within seconds of a reset, so an armed one older than this will not come. */
+const OWN_CONTINUE_LATE_MS = 90_000;
 const ACTIVE_RUNS = new Set(['preparing', 'starting', 'running', 'waiting']);
 
 /**
  * This map's hand-offs an auto map started that a usage limit of one of `providers` stopped, whose ticket is still
  * open and not blocked. No provider means any. A ticket's newest thread decides: one started by hand since, or one
- * that runs, leaves the ticket alone.
+ * that runs, leaves the ticket alone. The exception is a thread T3 Code or the user continued since the map stopped,
+ * which counts as continued. Those come first.
  */
-export function stoppedByLimit(handOffs: readonly StoredHandOff[], repo: string, map: Pick<WayfinderMap, 'number' | 'tickets'>, providers: readonly string[]): StoredHandOff[] {
+export function stoppedByLimit(handOffs: readonly StoredHandOff[], repo: string, map: Pick<WayfinderMap, 'number' | 'tickets'>, wait: Pick<AutoMapWait, 'providers' | 'since'>): StoredHandOff[] {
+  const { providers } = wait;
   const own = handOffs.filter((item) => item.repo.toLowerCase() === repo.toLowerCase() && item.threadId !== null);
-  return map.tickets.flatMap((ticket): StoredHandOff[] => {
+  const found = map.tickets.flatMap((ticket): StoredHandOff[] => {
     if (ticket.state !== 'claimed' && ticket.state !== 'frontier') return [];
     const threads = own.filter((item) => item.ticketNumber === ticket.number);
     const newest = threads.reduce<StoredHandOff | null>((best, item) => (best === null || item.createdAt.localeCompare(best.createdAt) >= 0 ? item : best), null);
-    if (newest === null || threads.some((item) => isLiveHandOff(item)) || newest.mapNumber !== map.number || newest.ticketClosedAt !== undefined) return [];
-    if (newest.autoMap === undefined || newest.status !== 'failed' || newest.lastError !== USAGE_LIMIT_LABEL) return [];
+    if (newest === null || threads.some((item) => item !== newest && isLiveHandOff(item)) || newest.mapNumber !== map.number || newest.ticketClosedAt !== undefined) return [];
+    const goesOn = isLiveHandOff(newest) && newest.resumed !== undefined && Date.parse(newest.resumed) >= Date.parse(wait.since);
+    if (newest.autoMap === undefined || !(goesOn || (newest.status === 'failed' && newest.lastError === USAGE_LIMIT_LABEL))) return [];
     const provider = newest.autoMap.model?.instanceId ?? null;
     return providers.length === 0 || provider === null || providers.includes(provider) ? [newest] : [];
   });
+  return found.sort((a, b) => Number(isLiveHandOff(b)) - Number(isLiveHandOff(a)));
+}
+
+/** Whether T3 Code, or the user, continued this thread once the limit should have reset and it hit the limit again. */
+export function failedAgain(handOff: StoredHandOff, wait: Pick<AutoMapWait, 'at' | 'known' | 'since'>): boolean {
+  return handOff.status === 'failed' && handOff.lastError === USAGE_LIMIT_LABEL && handOff.resumed !== undefined && Date.parse(handOff.resumed) >= Date.parse(wait.known ? wait.at : wait.since);
 }
 
 /** One key per stop, so a restart, a retry or a second Wayfinder posts the message once. The next limit fails another run. */

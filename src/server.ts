@@ -67,9 +67,9 @@ import { ProgressError, ProgressService, ProgressSettingsStore, readCompletedTic
 import { criticalFirst } from './criticalFirst.js';
 import { normalizeCap } from './startNext.js';
 import type { Repick } from './autoRepick.js';
-import { CONTINUE_MESSAGE, continueKey, stoppedByLimit, threadMotion } from './limitContinue.js';
+import { CONTINUE_MESSAGE, continueKey, failedAgain, stoppedByLimit, threadMotion } from './limitContinue.js';
 import type { ThreadMotion } from './limitContinue.js';
-import { StartNextRunner } from './startNextRunner.js';
+import { parseUsageLimit, StartNextRunner } from './startNextRunner.js';
 import type { BatchRequestItem, StartOutcome } from './startNextRunner.js';
 import { SettleStore, type SettleAccount } from './settling.js';
 import { FollowStore } from './follows.js';
@@ -832,7 +832,7 @@ export async function startServer({
    * Take a ticket up again in the thread a usage limit stopped. The thread is read just before the message goes out,
    * because T3 Code or the user may have continued it already. It never starts a second thread.
    */
-  const continueTicketHandOff = async (forRepo: string, ticket: Ticket, handOffId: string): Promise<StartOutcome> => {
+  const continueTicketHandOff = async (forRepo: string, ticket: Ticket, handOffId: string, runs: boolean): Promise<StartOutcome> => {
     const number = `#${String(ticket.number)}`;
     if (ticket.state !== 'claimed' && ticket.state !== 'frontier') return { kind: 'skipped', reason: `${number} is ${ticket.state}, so there is nothing to continue.` };
     const ticketKey = `${forRepo.toLowerCase()}#${String(ticket.number)}`;
@@ -843,6 +843,7 @@ export async function startServer({
       if (known === null || t3.sendToThread === undefined || t3.readPhoneThread === undefined) return { kind: 'failed', reason: 'T3 Code could not be reached to continue its thread.' };
       const live = known.find((item) => item.repo.toLowerCase() === forRepo.toLowerCase() && item.ticketNumber === ticket.number && isLiveHandOff(item));
       if (live !== undefined) return { kind: 'started', handOffId: live.id };
+      if (runs) return { kind: 'stopped-again' };
       const handOff = known.find((item) => item.id === handOffId);
       if (handOff === undefined || handOff.threadId === null) return { kind: 'failed', reason: 'Its T3 Code thread is gone.' };
       if (handOff.autoMap === undefined || handOff.repo.toLowerCase() !== forRepo.toLowerCase() || handOff.ticketNumber !== ticket.number) return { kind: 'skipped', reason: 'Auto map did not start its thread.' };
@@ -903,7 +904,7 @@ export async function startServer({
       if (found === null) return { kind: 'skipped', reason: `#${String(item.ticketNumber)} is not on the map any more.` };
       // An Auto map ticket that waited in the queue starts nothing once its map is archived.
       if (auto && found.map.settled !== null) return { kind: 'skipped', reason: 'This map is archived.' };
-      if (item.continues !== undefined) return continueTicketHandOff(batchRepo, found.ticket, item.continues);
+      if (item.continues !== undefined) return continueTicketHandOff(batchRepo, found.ticket, item.continues, item.runs === true);
       if (found.ticket.state !== 'frontier') return { kind: 'skipped', reason: `#${String(item.ticketNumber)} is ${found.ticket.state}, not next.` };
       const reply = await startTicketHandOff(batchRepo, found.map, found.ticket, { model: item.model, tier: item.tier, auto: item.auto ?? null, threadOnly: true, autoMap: auto });
       const text = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
@@ -938,7 +939,7 @@ export async function startServer({
     }
     // It may have been archived while the clone was looked up.
     if (auto && archivedNow(requestedRepo, mapNumber)) return { status: 409, body: { error: 'This map is archived.' } };
-    const items = (body.tickets as Array<{ ticket?: unknown; tier?: unknown; model?: unknown; auto?: unknown; continues?: unknown }>).flatMap((entry): BatchRequestItem[] => {
+    const items = (body.tickets as Array<{ ticket?: unknown; tier?: unknown; model?: unknown; auto?: unknown; continues?: unknown; runs?: unknown }>).flatMap((entry): BatchRequestItem[] => {
       const ticket = map.tickets.find((candidate) => candidate.number === Number(entry.ticket));
       if (ticket === undefined) return [];
       const tier = TIERS.find((candidate) => candidate === entry.tier) ?? 'mid';
@@ -950,7 +951,7 @@ export async function startServer({
           model: parseModelChoice(entry.model),
           auto: buildAutoDecision(entry.auto, new Date(), ticket.type),
           // Whether its thread can go on is checked when its turn comes.
-          ...(auto && typeof entry.continues === 'string' ? { continues: entry.continues } : ticket.state === 'frontier' ? {} : { skip: `#${String(ticket.number)} is ${ticket.state}, not next.` }),
+          ...(auto && typeof entry.continues === 'string' ? { continues: entry.continues, ...(entry.runs === true ? { runs: true } : {}) } : ticket.state === 'frontier' ? {} : { skip: `#${String(ticket.number)} is ${ticket.state}, not next.` }),
         },
       ];
     });
@@ -987,10 +988,20 @@ export async function startServer({
       startNext.beginTrial(forRepo, mapNumber, provider);
     },
     onTrialEnd: (forRepo, mapNumber) => startNext.endTrial(forRepo, mapNumber),
-    toContinue: async (forRepo, map, providers) => {
+    toContinue: async (forRepo, map, wait) => {
       const known = await handOffTracker.observed();
       if (known === null) throw new Error('T3 Code could not be read.');
-      return stoppedByLimit(known, forRepo, map, providers).map((item) => ({ ticket: item.ticketNumber ?? 0, handOffId: item.id, tier: item.tier ?? 'mid', model: item.autoMap?.model ?? null }));
+      const found = stoppedByLimit(known, forRepo, map, wait);
+      const again = found.filter((item) => failedAgain(item, wait)).map((item) => item.id);
+      const errors = await handOffTracker.lastErrors(again);
+      return found.map((item) => ({
+        ticket: item.ticketNumber ?? 0,
+        handOffId: item.id,
+        tier: item.tier ?? 'mid',
+        model: item.autoMap?.model ?? null,
+        ...(isLiveHandOff(item) ? { runs: true } : {}),
+        ...(again.includes(item.id) ? { failedAgain: { resetsAt: parseUsageLimit(errors.get(item.id) ?? '').resetsAt } } : {}),
+      }));
     },
     watchable: startupCheck,
   });

@@ -27,6 +27,8 @@ export interface BatchRequestItem {
   auto?: AutoDecision | null;
   /** The hand-off whose thread continues the ticket after a usage limit, instead of a new thread. */
   continues?: string;
+  /** That thread runs already, continued by T3 Code or the user, so taking it on needs no free slot. */
+  runs?: boolean;
   /** Set when the ticket is already known not to start, e.g. it is no longer next. */
   skip?: string;
 }
@@ -49,6 +51,8 @@ export interface BatchItem {
   reason: string | null;
   /** Set when it continues the thread of this hand-off rather than starting a new one. */
   continues?: string;
+  /** That thread runs already, continued by T3 Code or the user, so taking it on needs no free slot. */
+  runs?: boolean;
 }
 
 export interface UsageLimit {
@@ -111,7 +115,7 @@ function keyOf(repo: string, mapNumber: number): string {
   return `${repo.toLowerCase()}#${String(mapNumber)}`;
 }
 
-export type StartOutcome = { kind: 'started'; handOffId: string | null } | { kind: 'skipped'; reason: string } | { kind: 'failed'; reason: string };
+export type StartOutcome = { kind: 'started'; handOffId: string | null } | { kind: 'skipped'; reason: string } | { kind: 'failed'; reason: string } | /** A thread that ran by itself has stopped, so it takes its turn. */ { kind: 'stopped-again' };
 
 export interface RunnerDeps {
   startTicket: (input: { repo: string; mapNumber: number; item: BatchRequestItem; auto: boolean }) => Promise<StartOutcome>;
@@ -266,6 +270,7 @@ export class StartNextRunner {
         handOffId: null,
         reason: skip,
         ...(item.continues === undefined ? {} : { continues: item.continues }),
+        ...(item.runs === true ? { runs: true } : {}),
       };
     });
     const waiting = input.auto === true ? this.trials.get(keyOf(input.repo, input.mapNumber)) : undefined;
@@ -377,6 +382,11 @@ export class StartNextRunner {
       }
     }
 
+    // Threads that run already hold their slots, so taking them on waits for nothing.
+    const taken = batch.items.filter((item) => item.status === 'queued' && item.runs === true);
+    for (const item of taken) item.status = 'starting';
+    await Promise.all(taken.map((item) => this.startOne(batch, item)));
+
     const trial = batch.auto ? this.trials.get(keyOf(batch.repo, batch.mapNumber)) : undefined;
     if (trial !== undefined) {
       if (trial.item === null) await this.startTrial(trial, batch);
@@ -396,6 +406,13 @@ export class StartNextRunner {
 
   /** Send one ticket of this batch ahead: one that runs on the provider in doubt, where the batch has any. */
   private async startTrial(trial: Trial, batch: Batch): Promise<void> {
+    const running = batch.items.find((item) => item.runs === true && item.status === 'started' && (trial.provider === null || item.model?.instanceId === trial.provider));
+    if (running !== undefined) {
+      // Tried once: if it fails for another reason, the next ticket goes first.
+      delete running.runs;
+      Object.assign(trial, { batch, item: running, startedAt: this.now().getTime(), workingSince: null } satisfies Partial<Trial>);
+      return;
+    }
     if (!batch.items.some((item) => item.status === 'queued') || batch.cap - (await this.deps.running()) < 1) return;
     const proves = (item: BatchItem): boolean => trial.provider === null || item.model?.instanceId === trial.provider;
     const [item] = await this.readyToStart(batch, 1, (a, b) => Number(proves(b)) - Number(proves(a)));
@@ -537,7 +554,7 @@ export class StartNextRunner {
       outcome = await this.deps.startTicket({
         repo: batch.repo,
         mapNumber: batch.mapNumber,
-        item: { ticketNumber: item.ticketNumber, title: item.title, tier: item.tier, model: item.model, auto: item.auto, ...(item.continues === undefined ? {} : { continues: item.continues }) },
+        item: { ticketNumber: item.ticketNumber, title: item.title, tier: item.tier, model: item.model, auto: item.auto, ...(item.continues === undefined ? {} : { continues: item.continues }), ...(item.runs === true ? { runs: true } : {}) },
         auto: batch.auto,
       });
     } catch (error) {
@@ -548,6 +565,11 @@ export class StartNextRunner {
       item.status = 'started';
       item.handOffId = outcome.handOffId;
       return true;
+    }
+    if (outcome.kind === 'stopped-again') {
+      delete item.runs;
+      item.status = batch.status === 'running' ? 'queued' : 'back-to-next';
+      return false;
     }
     item.status = outcome.kind === 'skipped' ? 'skipped' : 'failed';
     item.reason = outcome.reason;

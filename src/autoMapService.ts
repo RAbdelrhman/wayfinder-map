@@ -65,8 +65,8 @@ export interface AutoMapServiceDeps {
   onResume?: (repo: string, mapNumber: number, provider: string | null) => void;
   /** The map was turned off while one ticket went first, so the others go back to next. */
   onTrialEnd?: (repo: string, mapNumber: number) => void;
-  /** The map's tickets whose thread a limit of these providers stopped, to continue there. Throws while T3 Code cannot be read. */
-  toContinue?: (repo: string, map: WayfinderMap, providers: readonly string[]) => Promise<ContinuedTicket[]>;
+  /** The map's tickets whose thread the limit it waited for stopped, to continue there. Throws while T3 Code cannot be read. */
+  toContinue?: (repo: string, map: WayfinderMap, wait: AutoMapWait) => Promise<ContinuedTicket[]>;
   /**
    * At start-up, which of a repository's maps may be watched: archived ones may not. Without it every map
    * that is on is watched at once.
@@ -84,6 +84,10 @@ export interface ContinuedTicket {
   handOffId: string;
   tier: Tier;
   model: ModelChoice | null;
+  /** T3 Code or the user continued it already, so it needs no message and no free slot. */
+  runs?: boolean;
+  /** It was continued after the reset and hit the limit again, with the reset time that run named. */
+  failedAgain?: { resetsAt: string | null };
 }
 
 /** What the page reads: every map's setting, the machine settings, and the notices to put in its inbox. */
@@ -320,9 +324,8 @@ export class AutoMapService {
     );
   }
 
-  private dueNow(): Pick<AutoMapWait, 'since' | 'at' | 'known'> {
-    const now = this.now().toISOString();
-    return { since: now, at: now, known: false };
+  private dueNow(): Pick<AutoMapWait, 'at' | 'known'> {
+    return { at: this.now().toISOString(), known: false };
   }
 
   /** Resume now, whatever the provider's reading says. While the map or T3 Code cannot be read it stays due, so the next look tries again. */
@@ -359,7 +362,7 @@ export class AutoMapService {
     let map = await this.deps.loadMap(entry.repo, entry.mapNumber).catch(() => undefined);
     const over = map != null && (!map.open || map.settled !== null);
     // Without T3 Code nothing can continue or start, which is no different from a map that cannot be read.
-    const threads = map == null || over ? [] : await (this.deps.toContinue?.(entry.repo, map, wait.providers) ?? Promise.resolve([])).catch(() => undefined);
+    const threads = map == null || over ? [] : await (this.deps.toContinue?.(entry.repo, map, wait) ?? Promise.resolve([])).catch(() => undefined);
     if (threads === undefined) map = undefined;
     if (!same()) return;
     // Often just a computer that woke up without its network yet, so look again soon before settling for the slow check.
@@ -376,7 +379,12 @@ export class AutoMapService {
     } else if (gone || over) {
       this.missing.delete(id);
       await this.endWait(entry);
-    } else if (map !== null) await this.turnBackOn(entry, wait, map, threads ?? []);
+    } else if (map !== null) {
+      const again = asked ? undefined : threads?.find((thread) => thread.failedAgain !== undefined)?.failedAgain;
+      // T3 Code tried a thread right after the reset and it failed, so the limit is still there.
+      if (again !== undefined) await this.putOff(entry, wait, again.resetsAt === null ? null : parseResetTime(again.resetsAt, this.now()));
+      else await this.turnBackOn(entry, wait, map, threads ?? []);
+    }
   }
 
   /** The reset time of a limit this provider still shows, null when it gives no time, or undefined when it shows no limit. */
@@ -426,7 +434,7 @@ export class AutoMapService {
     // A tier change replaces the setting but keeps the map on; only turning it off, or on again, ends this.
     const current = this.setting(repo, mapNumber);
     if (this.closed || !current.enabled || current.enabledAt !== setting.enabledAt) return;
-    const threads = continued.map(({ ticket, handOffId, tier, model }) => ({ ticket, tier, model, continues: handOffId }));
+    const threads = continued.map(({ ticket, handOffId, tier, model, runs }) => ({ ticket, tier, model, continues: handOffId, ...(runs === true ? { runs } : {}) }));
     const result = await this.deps
       .submit(repo, { map: mapNumber, cap: normalizeCap(this.settings.cap), auto: true, tickets: [...threads, ...fresh] })
       .catch((error: unknown) => ({ ok: false, error: (error as Error).message }));

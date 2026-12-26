@@ -92,6 +92,8 @@ export interface StoredHandOff {
   runId?: string;
   /** When Wayfinder last continued the thread after a usage limit, and the run that had failed. */
   continued?: { at: string; runId: string | null };
+  /** When the thread was last seen to go on after a usage limit without Wayfinder: T3 Code resumed it, or the user did. */
+  resumed?: string;
 }
 
 export interface RecordHandOffInput {
@@ -399,12 +401,12 @@ function normalizeStoredHandOffs(value: unknown): StoredHandOff[] {
   if ((root?.['version'] !== 1 && root?.['version'] !== 2) || !Array.isArray(root['records'])) {
     throw new Error('Unsupported hand-off store format.');
   }
-  return root['records'].filter(isStoredHandOff).map(({ auto, autoMap, runId, continued, ...item }) => ({
+  return root['records'].filter(isStoredHandOff).map(({ auto, autoMap, runId, continued, resumed, ...item }) => ({
     ...item,
     // Records saved before usage-limit text was withheld.
     lastError: storableError(item.lastError),
     ...withAuto(auto),
-    ...withContinuing(autoMap, runId, continued),
+    ...withContinuing(autoMap, runId, continued, resumed),
     mapTitle: item.mapTitle ?? null,
     acknowledged: item.acknowledged === true,
     pullRequests: item.pullRequests.map((ref) => ({
@@ -427,7 +429,7 @@ function withAuto(value: unknown): { auto?: AutoDecision } {
   return auto === null ? {} : { auto };
 }
 
-function withContinuing(autoMap: unknown, runId: unknown, continued: unknown): Pick<StoredHandOff, 'autoMap' | 'runId' | 'continued'> {
+function withContinuing(autoMap: unknown, runId: unknown, continued: unknown, resumed: unknown): Pick<StoredHandOff, 'autoMap' | 'runId' | 'continued' | 'resumed'> {
   const started = record(autoMap);
   const mark = record(continued);
   const at = text(mark?.['at']);
@@ -435,6 +437,7 @@ function withContinuing(autoMap: unknown, runId: unknown, continued: unknown): P
     ...(started === null ? {} : { autoMap: { model: parseModelChoice(started['model']) } }),
     ...(typeof runId === 'string' ? { runId } : {}),
     ...(at === null || Number.isNaN(Date.parse(at)) ? {} : { continued: { at, runId: text(mark?.['runId']) } }),
+    ...(typeof resumed !== 'string' || Number.isNaN(Date.parse(resumed)) ? {} : { resumed }),
   };
 }
 
@@ -911,9 +914,17 @@ export class HandOffStore {
         : handOff.pullRequests,
       ...(auto === null ? {} : { auto }),
       ...(thread.runId === null ? {} : { runId: thread.runId }),
+      ...(this.wentOn(handOff, thread) ? { resumed: now } : {}),
     };
     Object.assign(handOff, next);
     return true;
+  }
+
+  /** Whether a thread a usage limit stopped has a new run Wayfinder did not ask for. That run may have failed already. */
+  private wentOn(handOff: StoredHandOff, thread: MappedT3Thread): boolean {
+    if (handOff.autoMap === undefined || handOff.status !== 'failed' || handOff.lastError !== USAGE_LIMIT_LABEL) return false;
+    if (thread.runId !== null && handOff.runId !== undefined) return thread.runId !== handOff.runId;
+    return thread.status === 'starting' || thread.status === 'running' || thread.status === 'waiting';
   }
 
   /** The failure a hand-off was just continued from, which T3 Code reports until the new run starts. */
