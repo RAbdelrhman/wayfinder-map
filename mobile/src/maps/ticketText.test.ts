@@ -8,8 +8,10 @@ const table = (body: string) => {
 };
 
 describe('images', () => {
-  it.each([
+  it.each<[string, string, string, string?]>([
     ['Markdown', '![A shot](https://x.dev/a.png)', 'A shot'],
+    ['balanced brackets in the address', '![A shot](https://x.dev/a_(1).png)', 'A shot', 'https://x.dev/a_(1).png'],
+    ['an address in angle brackets', '![A shot](<https://x.dev/a b.png>)', 'A shot', 'https://x.dev/a b.png'],
     ['a title', '![A shot](https://x.dev/a.png "Big one")', 'A shot'],
     ['an img tag', '<img width="1206" alt="A > shot" src="https://x.dev/a.png" />', 'A > shot'],
     ['unquoted attributes', '<IMG src=https://x.dev/a.png>', ''],
@@ -17,8 +19,8 @@ describe('images', () => {
     ['a centred paragraph', '<p align="center">\n<img src="https://x.dev/a.png" alt="A shot">\n</p>', 'A shot'],
     ['a link to itself', '[![A shot](https://x.dev/a.png)](https://x.dev/a.png)', 'A shot'],
     ['a list item', '- ![A shot](https://x.dev/a.png)', 'A shot'],
-  ])('reads %s', (_name, body, alt) => {
-    expect(ticketText(body)).toEqual({ blocks: [{ kind: 'image', image: image('https://x.dev/a.png', alt) }], images: [image('https://x.dev/a.png', alt)] });
+  ])('reads %s', (_name, body, alt, src = 'https://x.dev/a.png') => {
+    expect(ticketText(body)).toEqual({ blocks: [{ kind: 'image', image: image(src, alt) }], images: [image(src, alt)] });
   });
 
   it('keeps the text around an image and counts images in order', () => {
@@ -28,6 +30,12 @@ describe('images', () => {
       { kind: 'image', image: image('https://x.dev/2.png', 'two', 1) }, { kind: 'text', text: 'https://x.dev/page' },
     ]);
     expect(images).toHaveLength(2);
+  });
+
+  it.each(['Use an <img tag here\nor there\n\nand > this', 'An <img\nwidth="3">\nwithout a source', '![never closed\n(https://x.dev/a.png)'])('leaves the lines of %j apart', (body) => {
+    const { blocks, images } = ticketText(body);
+    expect(images).toEqual([]);
+    expect(blocks.map((block) => ('text' in block ? block.text : ''))).toEqual(body.split('\n'));
   });
 
   it('leaves images and tables written as code alone', () => {
@@ -65,11 +73,66 @@ describe('tables', () => {
   it.each(['a | b\nnot a table', '<table><tr><td>never closed', 'Title\n---', '| a | b |\n|---|'])('does not make a table of %j', (body) => {
     expect(table(body)).toBeNull();
   });
+});
 
-  it('stays quick on long and hostile text', () => {
-    const started = Date.now();
-    ticketText('`'.repeat(5_000) + '<img '.repeat(2_000) + '\n' + '[!['.repeat(2_000) + '\n' + '| a | b |\n|---|---|\n' + '| 1 | 2 |\n'.repeat(2_000));
-    expect(Date.now() - started).toBeLessThan(2_000);
+describe('hostile text', () => {
+  const SIZE = 64_000;
+  const fill = (part: string, size = SIZE) => part.repeat(Math.ceil(size / part.length)).slice(0, size);
+  const cellsIn = (body: string) => {
+    const { blocks, images } = ticketText(body);
+    const tables = blocks.flatMap((block) => (block.kind === 'table' ? [[...(block.head ? [block.head] : []), ...block.rows]] : []));
+    for (const rows of tables) tableLayout(null, rows, 300, 1);
+    return { cells: tables.reduce((sum, rows) => sum + rows.length * (rows[0]?.length ?? 0), 0), tables: tables.length, images: images.length, blocks };
+  };
+  const grid = (columns: number, rows: number) => `${'|'.repeat(columns + 1)}\n${'|-'.repeat(columns)}|\n${'|\n'.repeat(rows)}`;
+  const inCell = (part: string) => `<table><tr><td>${fill(part)}</td></tr></table>`;
+  const runs = Array.from({ length: 350 }, (_, n) => '`'.repeat(n + 1)).join(' ');
+
+  // Processor time, best of three: a busy machine does not count against it. Text that is rescanned took 2 to 30 seconds.
+  it.each([
+    ...['![', '[![', '![a](', '![\\', '<img\n', '<img ', '<img "', '<a ', '<a><img ', '<table>\n', '<table ', '<caption ', '<!--', '<p ', '<p><div><b>', '`` ` ', ' ', '\n']
+      .map((part) => [JSON.stringify(part), fill(part)]),
+    ...['<a>', '<li ', '<b> ', '<b', '\n', ' \n`', '<caption>', '&nbsp;'].map((part) => [`${JSON.stringify(part)} in a cell`, inCell(part)]),
+    ['backticks in runs of every length', runs],
+    ['a blank line under a header', `a|b\n${fill(' ')}x`],
+    ['brackets in a table', `|${fill('[')}|b|\n|-|-|\n`],
+    ['a table of short rows', grid(1_000, 30_000)],
+    ['spanning cells', `<table>${fill('<tr><td colspan=20>')}</table>`],
+  ] as [string, string][])('reads %s in one pass', (_name, body) => {
+    const spent = Math.min(...[1, 2, 3].map(() => {
+      const before = process.cpuUsage();
+      cellsIn(body);
+      const { user, system } = process.cpuUsage(before);
+      return (user + system) / 1_000;
+    }));
+    expect(spent).toBeLessThan(1_000);
+  });
+
+  it.each([
+    ['1.5 KB of short rows', grid(300, 300)],
+    ['5 KB of short rows', grid(1_000, 1_000)],
+    ['spanning columns', `<table>${'<tr><td colspan=20>x'.repeat(2_000)}</table>`],
+    ['spanning rows', `<table>${'<tr><td rowspan=20 colspan=20>x'.repeat(1_000)}</table>`],
+    ['one long HTML row over many short ones', `<table><tr>${'<td>x'.repeat(1_000)}${'<tr><td>x'.repeat(1_000)}</table>`],
+  ])('shows a table past the limit as its source: %s', (_name, body) => {
+    const { tables, blocks } = cellsIn(body);
+    expect(tables).toBe(0);
+    expect(blocks.map((block) => ('text' in block ? block.text : '')).join('\n').trim()).toBe(body.trim());
+  });
+
+  it('shares one limit between all the tables, and limits images', () => {
+    for (const body of [fill('a|b\n-|-\n\n'), fill('<table><tr><td>x</table>\n'), fill(`${grid(10, 20)}\n`)]) {
+      const { cells, tables } = cellsIn(body);
+      expect(tables).toBeGreaterThan(5);
+      expect(tables).toBeLessThanOrEqual(150);
+      expect(cells).toBeLessThanOrEqual(3_000);
+    }
+    expect(cellsIn(fill('![](a)')).images).toBe(100);
+  });
+
+  it('draws a large real table', () => {
+    const rows = Array.from({ length: 200 }, (_, n) => `| ${n} | a | b | c | d | e | f | g | h | i |`).join('\n');
+    expect(cellsIn(`|n|a|b|c|d|e|f|g|h|i|\n${'|-'.repeat(10)}|\n${rows}`)).toMatchObject({ tables: 1, cells: 2_010 });
   });
 });
 

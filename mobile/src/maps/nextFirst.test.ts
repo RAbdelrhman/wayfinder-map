@@ -42,4 +42,11 @@ describe('nextFirst', () => {
   ])('with nothing to start, names %s', (_name, tickets, calm) => {
     expect(nextFirst(tickets).calm).toBe(calm);
   });
+
+  it.each([
+    [[ticket(2, [], { open: false })], 'Some tickets on this map couldn’t be loaded. Every other one is done.'],
+    [[claimed(1)], 'Some tickets on this map couldn’t be loaded. Every other open one is already claimed.'],
+  ])('does not speak for tickets that did not load', (tickets, calm) => {
+    expect(nextFirst(tickets, true).calm).toBe(calm);
+  });
 });

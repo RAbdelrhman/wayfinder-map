@@ -4,7 +4,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Icon } from '../auth/Icon';
 import { followedMaps, useBrowse, useResource } from './BrowseProvider';
-import { isGithubAccessDenied, mayViewMap } from './github';
+import { isGithubAccessDenied, mayViewMap, missesTickets } from './github';
 import type { MapDetail } from './github';
 import { removeMapContents } from './cache';
 import {
@@ -83,7 +83,7 @@ export function MapScreen() {
     canUseCached,
   );
   const map = resource.data;
-  const groups = useMemo(() => (map ? nextFirst(map.tickets) : null), [map]);
+  const groups = useMemo(() => (map ? nextFirst(map.tickets, missesTickets(map)) : null), [map]);
   const openTicket = useCallback(
     (number: number) =>
       router.push({

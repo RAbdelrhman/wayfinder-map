@@ -62,6 +62,13 @@ it('keeps Done open through a refresh, its new tickets and a visit to another ta
   expect(done().props.accessibilityState).toEqual({ expanded: true });
 });
 
+it('does not call the map done when a linked ticket was left out', async () => {
+  await show({ ...map(ticket(1, 'done')), warnings: ['Linked ticket #7 is unavailable and was omitted.'] });
+  const text = JSON.stringify(tree.toJSON());
+  expect(text).toContain('Every other one is done.');
+  expect(text).not.toContain('Every ticket on this map is done');
+});
+
 it('says what frees the next ticket when nothing can start', async () => {
   await show(map(ticket(2, 'claimed'), ticket(4, 'blocked', [2])));
   expect(sections()).toEqual(['Already moving', 'Waiting']);

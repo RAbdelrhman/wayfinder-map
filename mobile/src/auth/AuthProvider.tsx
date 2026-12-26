@@ -22,6 +22,7 @@ import {
 } from './deviceFlow';
 import { ReconnectRequired, restoreSession } from './sessionStore';
 import { sessionStore } from './secureStorage';
+import { removeTicketImages } from '../maps/ticketImageFiles';
 import { createTokenKeeper, type TokenKeeper, type TokenSource } from './tokenKeeper';
 
 const clientId = process.env.EXPO_PUBLIC_GITHUB_CLIENT_ID ?? '';
@@ -143,6 +144,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     attempt.current?.abort();
     await sessionStore.clear();
+    try {
+      removeTicketImages();
+    } catch {
+      // The next start of the app clears them; it must not hold up signing out.
+    }
     dispatch({ type: 'signOut' });
   }, []);
 

@@ -35,6 +35,15 @@ export type MapDetail = MapSummary & {
   critical: { tickets: number[]; remaining: number };
   warnings: string[];
 };
+const OMITTED = ' is unavailable and was omitted.';
+const BODY_ONLY =
+  'GitHub’s sub-issue endpoint is unavailable. Showing tickets linked in the map body.';
+/** Whether GitHub held back some of the map's tickets, so the ones here are not all of them. */
+export function missesTickets(map: Pick<MapDetail, 'warnings'>): boolean {
+  return map.warnings.some(
+    (warning) => warning === BODY_ONLY || warning.endsWith(OMITTED),
+  );
+}
 export type Comment = {
   id: number;
   author: string;
@@ -688,7 +697,7 @@ export class MobileGithub {
             )
               throw error;
             warnings.push(
-              `Linked ticket #${number} is unavailable and was omitted.`,
+              `Linked ticket #${number}${OMITTED}`,
             );
             return null;
           }
@@ -710,7 +719,7 @@ export class MobileGithub {
       )
         throw error;
       warnings.push(
-        'GitHub’s sub-issue endpoint is unavailable. Showing tickets linked in the map body.',
+        BODY_ONLY,
       );
       usedFallback = true;
       children = await bodyIssues(

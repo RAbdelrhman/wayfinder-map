@@ -1,4 +1,4 @@
-import { attribute } from './ticketText';
+import { attribute, tagsIn } from './ticketText';
 
 const MAX_BYTES = 25 * 1024 * 1024;
 /** GitHub's signed image links last five minutes. */
@@ -106,9 +106,9 @@ export class TicketImages {
     // Several images retried together share one new read.
     if (known && Date.now() - known.at < (again ? 5_000 : FRESH_MS)) return known.images;
     const images = this.api.bodyHtml(page).then((html) =>
-      [...html.matchAll(/<img\b(?:"[^"]*"|'[^']*'|[^>"'])*>/gi)].map(([tag]) => ({
-        src: attribute(tag, 'src'),
-        original: attribute(tag, 'data-canonical-src'),
+      tagsIn(html).filter((tag) => tag.name === 'img').map(({ raw }) => ({
+        src: attribute(raw, 'src'),
+        original: attribute(raw, 'data-canonical-src'),
       })));
     const entry = { at: Date.now(), images };
     this.pages.set(page, entry);
