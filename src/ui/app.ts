@@ -2094,9 +2094,12 @@ function renderCanvasControls(): void {
   // Panning runs this on every frame; an unchanged pointer keeps its element, so it keeps focus and still clicks.
   if (html === workPointersDrawn) return;
   workPointersDrawn = html;
+  const hadFocus = els.workPointers.contains(document.activeElement);
   const restoreFocus = rememberControlFocus(els.workPointers);
   setTrustedHtml(els.workPointers, html);
   restoreFocus();
+  // The focused pointer is gone, so focus goes to the control that always leads back to the work.
+  if (hadFocus && !els.workPointers.contains(document.activeElement)) els.zoomReset.focus({ preventScroll: true });
 }
 
 need('zoom-in').addEventListener('click', () => setZoom(zoom * 1.2));
