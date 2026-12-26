@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.2.34](https://github.com/RAbdelrhman/wayfinder-map/compare/v0.2.33...v0.2.34) (2026-12-26)
+
+
+### Features
+
+* **mobile:** put what can start first on a map's Path tab ([854ca59](https://github.com/RAbdelrhman/wayfinder-map/commit/854ca59a37073b6c0b069cd3f979df03da20c2d6))
+* **mobile:** review a whole canvas at once, with voice notes ([e9db4e1](https://github.com/RAbdelrhman/wayfinder-map/commit/e9db4e186200f15038c449b179194577df951c31))
+* **mobile:** review a whole canvas at once, with voice notes ([85d667b](https://github.com/RAbdelrhman/wayfinder-map/commit/85d667b13bba87cd2ecb6deca83c3e84fb563fcd))
+* **mobile:** show tables and screenshots in ticket text ([45bea3a](https://github.com/RAbdelrhman/wayfinder-map/commit/45bea3a1aca331b734c818fdb9fa7a80c8833912))
+* **mobile:** what's next first, and tables and screenshots in ticket text ([29ca34b](https://github.com/RAbdelrhman/wayfinder-map/commit/29ca34bbc00c6f72eb01ec7e03275f4acbd8a84d))
+* open a map on its running and next work, with a Fit button ([40aa383](https://github.com/RAbdelrhman/wayfinder-map/commit/40aa3831f8b0965c00c7b329acbeb1ac6e342a50))
+* open a map on its running and next work, with a Fit button ([47d546d](https://github.com/RAbdelrhman/wayfinder-map/commit/47d546d07e063a31cf135fef016ebc3f14d7f69f))
+* resume an auto map when its usage limit resets ([ab415ba](https://github.com/RAbdelrhman/wayfinder-map/commit/ab415ba8da8cfb95385d347ae904bfbb8b394d2c))
+* resume an auto map when its usage limit resets ([ea4971a](https://github.com/RAbdelrhman/wayfinder-map/commit/ea4971a53150107c698fd8e63bed1324aeab8cf5))
+* show and control Resume after limits on the map page ([2a0bc9d](https://github.com/RAbdelrhman/wayfinder-map/commit/2a0bc9de88d5096a68dc2383ae0acbdbb15b58fd))
+
+
+### Bug Fixes
+
+* **auto-map:** keep the other map going when a shared trial's map is turned off ([064593d](https://github.com/RAbdelrhman/wayfinder-map/commit/064593d5ab64fbd19949f6ac2bf3648740057cce))
+* **auto-map:** let T3 Code's own resume go first after a limit ([3f1d484](https://github.com/RAbdelrhman/wayfinder-map/commit/3f1d48460fb2ee304fcceb4b5aeebc54abaf967d))
+* **auto-map:** show a continued ticket as working at once ([bf994b4](https://github.com/RAbdelrhman/wayfinder-map/commit/bf994b41fed1d55540ecbe6506b6c00461bb948f))
+* **auto-map:** try one ticket after a limit and continue stopped threads ([5891412](https://github.com/RAbdelrhman/wayfinder-map/commit/5891412d1a9b446e666a5384669a480f8dd8c0e3))
+* keep focus and name the 100% button's action on the map canvas ([36bf538](https://github.com/RAbdelrhman/wayfinder-map/commit/36bf538c0f95c4121d7417c0020a642e64aa2167))
+* keep the waiting mark inside a narrow topbar and the batch panel open on click ([6e4a757](https://github.com/RAbdelrhman/wayfinder-map/commit/6e4a7574fbcf2f40ea9e3ce4d7401832d789ca14))
+* **mobile:** keep a code fence that follows a table on its last line ([78f49ba](https://github.com/RAbdelrhman/wayfinder-map/commit/78f49ba6d2ce37bdcc65e23802c8239cadfef1aa))
+* **mobile:** keep crafted ticket text from freezing the app ([209c75b](https://github.com/RAbdelrhman/wayfinder-map/commit/209c75beb41774bd7c6ea1a54a6012bbe817c404))
+* **mobile:** read many tables on one line in one pass ([8b9faf8](https://github.com/RAbdelrhman/wayfinder-map/commit/8b9faf8db225050cde2ad93fe81d15c26f5dec44))
+* **mobile:** read unfinished links in ticket text without rescanning ([7b6ef55](https://github.com/RAbdelrhman/wayfinder-map/commit/7b6ef55bdedb0705158397d1397e627f50e38bce))
+* **mobile:** say "Listening" only once the microphone is open ([59690ed](https://github.com/RAbdelrhman/wayfinder-map/commit/59690edfe24672df0d2289886343d796975f05a8))
+
 ## [0.2.33](https://github.com/RAbdelrhman/wayfinder-map/compare/v0.2.32...v0.2.33) (2026-12-25)
 
 
