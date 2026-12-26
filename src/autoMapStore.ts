@@ -4,6 +4,9 @@ import { dirname, join } from 'node:path';
 
 import { autoMapKey, parseAutoMapSetting } from './autoMap.js';
 import type { AutoMapSetting } from './autoMap.js';
+import { parseAutoMapWait } from './autoMapWait.js';
+import type { AutoMapWait } from './autoMapWait.js';
+import { acquireStoreLock } from './handOffTracking.js';
 import { parseAutoRater, parseCalibrationMode, parseTierModels } from './models.js';
 import type { AutoRater, CalibrationMode, ModelChoice, Tier } from './models.js';
 import { normalizeRepo } from './repoRoutes.js';
@@ -14,6 +17,12 @@ export interface AutoMapEntry {
   repo: string;
   mapNumber: number;
   setting: AutoMapSetting;
+  /** Set while a usage limit has it stopped and Resume after limits will start it again. The setting is off meanwhile. */
+  wait: AutoMapWait | null;
+  /** When it last resumed after a limit, or null once the user turned it on or off since. */
+  resumedAt: string | null;
+  /** When this entry last changed. Two Wayfinder processes share the file, and the newer entry wins. */
+  updatedAt: string;
 }
 
 /** A field is null until someone sets it, so a page can tell "never set" from "set to the default". */
@@ -68,7 +77,9 @@ function entryOf(value: unknown): AutoMapEntry | null {
   const repo = typeof raw?.['repo'] === 'string' ? normalizeRepo(raw['repo']) : null;
   const mapNumber = raw?.['mapNumber'];
   if (raw === null || repo === null || typeof mapNumber !== 'number' || !Number.isSafeInteger(mapNumber) || mapNumber <= 0) return null;
-  return { repo, mapNumber, setting: parseAutoMapSetting(raw['setting']) };
+  const time = (key: string): string | null => (typeof raw[key] === 'string' && !Number.isNaN(Date.parse(raw[key])) ? raw[key] : null);
+  const setting = parseAutoMapSetting(raw['setting']);
+  return { repo, mapNumber, setting, wait: setting.enabled || !setting.resumeAfterLimits ? null : parseAutoMapWait(raw['wait']), resumedAt: time('resumedAt'), updatedAt: time('updatedAt') ?? new Date(0).toISOString() };
 }
 
 function noticeOf(value: unknown): AutoMapNotice | null {
@@ -121,23 +132,46 @@ export function parseAutoMapState(value: unknown): AutoMapState {
   };
 }
 
+/** `state` with each map another process changed later taken from the file, so a slower process never undoes it. */
+export function mergeAutoMapState(state: AutoMapState, stored: AutoMapState): AutoMapState {
+  const maps = new Map(stored.maps.map((entry) => [autoMapKey(entry.repo, entry.mapNumber), entry]));
+  for (const entry of state.maps) {
+    const id = autoMapKey(entry.repo, entry.mapNumber);
+    const other = maps.get(id);
+    if (other === undefined || Date.parse(entry.updatedAt) >= Date.parse(other.updatedAt)) maps.set(id, entry);
+  }
+  return { ...state, maps: [...maps.values()] };
+}
+
 /** Keeps the auto map settings and notices across an app restart, so a map stays on after a quit. */
 export class AutoMapFileStore implements AutoMapStateStore {
   constructor(private readonly path = autoMapStorePath()) {}
 
   async load(): Promise<AutoMapState> {
+    return this.read().catch(() => EMPTY_AUTO_MAP_STATE);
+  }
+
+  /** What the file holds. A missing or damaged file holds nothing; one that cannot be read now is an error. */
+  private async read(): Promise<AutoMapState> {
     try {
       return parseAutoMapState(JSON.parse(await readFile(this.path, 'utf8')) as unknown);
-    } catch {
-      return EMPTY_AUTO_MAP_STATE;
+    } catch (error) {
+      if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return EMPTY_AUTO_MAP_STATE;
+      throw error;
     }
   }
 
   async save(state: AutoMapState): Promise<void> {
     await mkdir(dirname(this.path), { recursive: true });
-    const temporary = `${this.path}.${String(process.pid)}.tmp`;
-    await writeFile(temporary, `${JSON.stringify({ version: 1, ...state }, null, 2)}\n`, 'utf8');
-    await rename(temporary, this.path);
+    const release = await acquireStoreLock(`${this.path}.lock`);
+    try {
+      const merged = mergeAutoMapState(state, await this.read());
+      const temporary = `${this.path}.${String(process.pid)}.tmp`;
+      await writeFile(temporary, `${JSON.stringify({ version: 1, ...merged }, null, 2)}\n`, 'utf8');
+      await rename(temporary, this.path);
+    } finally {
+      await release();
+    }
   }
 }
 

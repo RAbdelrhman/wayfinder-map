@@ -100,8 +100,9 @@ export interface RunnerDeps {
 /** The first line of a provider's error and, when it says so, when the limit resets. */
 export function parseUsageLimit(message: string): UsageLimit {
   const line = message.trim().split(/\r?\n/)[0] ?? '';
-  const resets = /resets?\s+(?:at\s+|on\s+|in\s+)?(.+?)\s*(?:[.)]|$)/i.exec(line)?.[1] ?? null;
-  return { message: line.slice(0, 200), resetsAt: resets === null ? null : resets.slice(0, 60) };
+  // The time ends at a full stop, a "·" or a closing bracket, but keeps a zone in brackets: "5:50pm (America/New_York)".
+  const resets = /(?:\bresets?\s+(?:at\s+|on\s+|in\s+)?|\btry again\s+(?:at|in)\s+)((?:[^.()·]|\([A-Za-z0-9_+\-/]+\))+)/i.exec(line)?.[1]?.trim() ?? '';
+  return { message: line.slice(0, 200), resetsAt: resets === '' ? null : resets.slice(0, 60) };
 }
 
 /**
@@ -146,6 +147,28 @@ export class StartNextRunner {
       for (const item of batch.items) if (item.status === 'queued' || item.status === 'starting') pending.add(item.ticketNumber);
     }
     return pending;
+  }
+
+  /**
+   * This map's tickets the user decided about by hand: any ticket whose latest batch came from the confirm list, or
+   * was queued when the user stopped it. An auto map that resumes by itself leaves them alone.
+   */
+  handledByHand(repo: string, mapNumber: number): number[] {
+    const byHand = new Map<number, boolean>();
+    for (const batch of this.batches) {
+      if (batch.repo.toLowerCase() !== repo.toLowerCase() || batch.mapNumber !== mapNumber) continue;
+      for (const item of batch.items) {
+        if (item.status !== 'skipped') byHand.set(item.ticketNumber, !batch.auto || (batch.stop?.kind === 'user' && item.status === 'back-to-next'));
+      }
+    }
+    return [...byHand].flatMap(([ticketNumber, held]) => (held ? [ticketNumber] : []));
+  }
+
+  /** Clear a map's auto map batches that a usage limit stopped, once the auto map is running again. */
+  clearUsageStops(repo: string, mapNumber: number): void {
+    for (const batch of [...this.batches]) {
+      if (batch.auto && batch.repo.toLowerCase() === repo.toLowerCase() && batch.mapNumber === mapNumber && batch.stop?.kind === 'usage-limit') this.stop(batch.id);
+    }
   }
 
   /** Create a batch and start what fits right away. The returned batch is its state before any start finishes. */

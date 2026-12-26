@@ -836,7 +836,7 @@ export async function startServer({
       return criticalFirst(tickets.filter((ticket) => ticket.state === 'frontier'), tickets).map((ticket) => ticket.number);
     },
     onUsageStop: (batch) => {
-      if (batch.auto) void autoMaps.usageStopped(batch).catch(() => undefined);
+      void autoMaps.usageStopped(batch).catch(() => undefined);
     },
     startTicket: async ({ repo: batchRepo, mapNumber, item, auto }) => {
       const found = find(await repositories.currentForAction(batchRepo, [mapNumber]), mapNumber, item.ticketNumber);
@@ -915,6 +915,9 @@ export async function startServer({
     ...(onDesktopNotification === undefined ? {} : { desktop: onDesktopNotification }),
     ...(autoMapBatchMs === undefined ? {} : { batchMs: autoMapBatchMs }),
     archived: archivedNow,
+    usageReading: (instanceId) => usageReadings.read(instanceId),
+    handledByHand: (forRepo, mapNumber) => startNext.handledByHand(forRepo, mapNumber),
+    onResume: (forRepo, mapNumber) => startNext.clearUsageStops(forRepo, mapNumber),
     watchable: startupCheck,
   });
   await autoMaps.init();

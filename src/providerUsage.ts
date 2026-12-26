@@ -74,6 +74,12 @@ export function readingFromClaudeStatusLine(payload: unknown, observedAt: Date):
   return readingFromWindows(windows, false, observedAt);
 }
 
+/** Whether a reading still says something now: a limit until its window resets, anything else while it is fresh. */
+export function readingHolds(reading: UsageReading, now: Date): boolean {
+  if (reading.state === 'limited' && reading.resetsAt !== null) return now.getTime() < reading.resetsAt;
+  return now.getTime() - Date.parse(reading.observedAt) <= USAGE_FRESH_MS;
+}
+
 /**
  * Each provider's usage from the limit errors Wayfinder saw and the latest readings. The newest observation
  * wins, so a fresh `available` reading overrides an older error. A stale `available` reading is dropped and the
@@ -83,9 +89,7 @@ export function combineUsage(events: readonly UsageLimitEvent[], readings: Reado
   const usage = usageFromLimitEvents(events, now);
   for (const [instanceId, reading] of Object.entries(readings)) {
     const at = Date.parse(reading.observedAt);
-    const fresh = now.getTime() - at <= USAGE_FRESH_MS;
-    const holds = reading.state === 'limited' ? (reading.resetsAt === null ? fresh : now.getTime() < reading.resetsAt) : fresh;
-    if (!holds) continue;
+    if (!readingHolds(reading, now)) continue;
     const seen = usage[instanceId];
     if (seen === undefined || at >= Date.parse(seen.observedAt ?? '')) usage[instanceId] = { state: reading.state, observedAt: reading.observedAt };
   }
@@ -171,6 +175,12 @@ export class UsageReadings {
         this.inFlight = null;
       });
     await this.inFlight;
+  }
+
+  /** The latest reading of one provider instance, taken now where Wayfinder can ask. Null when there is none. */
+  async read(instanceId: string): Promise<UsageReading | null> {
+    if (instanceId === CODEX_INSTANCE) await this.refresh();
+    return this.readings.get(instanceId) ?? null;
   }
 
   /** Record a status-line payload stamped now. Returns whether it held rate limits. */

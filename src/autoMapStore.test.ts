@@ -5,14 +5,23 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { AutoMapFileStore, EMPTY_AUTO_MAP_STATE, memoryAutoMapStore, parseAutoMapState } from './autoMapStore.js';
-import type { AutoMapState } from './autoMapStore.js';
+import type { AutoMapEntry, AutoMapState } from './autoMapStore.js';
 
-const SETTING = { enabled: true, tier: 'hard' as const, setUp: true, enabledAt: '2026-10-01T10:00:00.000Z' };
+const SETTING = { enabled: true, tier: 'hard' as const, setUp: true, enabledAt: '2026-10-01T10:00:00.000Z', resumeAfterLimits: false };
 const NOTICE = { id: 'automap:b1', kind: 'handOffError' as const, repo: 'octo/one', mapNumber: 5, mapTitle: 'Roadmap', ticketNumber: 11, ticketTitle: 'Ticket 11', createdAt: '2026-10-01T10:06:00.000Z' };
 const STATE: AutoMapState = {
-  maps: [{ repo: 'octo/one', mapNumber: 5, setting: SETTING }],
+  maps: [{ repo: 'octo/one', mapNumber: 5, setting: SETTING, wait: null, resumedAt: null, updatedAt: '2026-10-01T10:00:00.000Z' }],
   settings: { cap: 6, tierModels: { hard: { instanceId: 'codex', model: 'gpt-5.6-sol' } }, rater: { kind: 'logic' }, calibration: { kind: 'off' } },
   notices: [NOTICE],
+};
+
+const WAITING: AutoMapEntry = {
+  repo: 'octo/one',
+  mapNumber: 5,
+  setting: { ...SETTING, enabled: false, resumeAfterLimits: true },
+  wait: { provider: 'codex', since: '2026-10-01T10:30:00.000Z', at: '2026-10-01T11:00:00.000Z', known: false, byHand: [12] },
+  resumedAt: null,
+  updatedAt: '2026-10-01T10:30:00.000Z',
 };
 
 let directory: string | null = null;
@@ -45,6 +54,23 @@ describe('AutoMapFileStore', () => {
     await writeFile(path, '{nope', 'utf8');
     expect(await new AutoMapFileStore(path).load()).toEqual(EMPTY_AUTO_MAP_STATE);
   });
+
+  it('keeps a wait across a restart', async () => {
+    const path = await pathInTemp();
+    const state = { ...STATE, maps: [WAITING] };
+    await new AutoMapFileStore(path).save(state);
+    expect(await new AutoMapFileStore(path).load()).toEqual(state);
+  });
+
+  it('never lets a slower process undo a newer change to a map, and keeps maps only the file has', async () => {
+    const path = await pathInTemp();
+    const [entry] = STATE.maps as [AutoMapEntry];
+    const cancelled: AutoMapEntry = { ...WAITING, wait: null, updatedAt: '2026-10-01T12:00:00.000Z' };
+    const other: AutoMapEntry = { ...entry, mapNumber: 6 };
+    await new AutoMapFileStore(path).save({ ...STATE, maps: [cancelled, other] });
+    await new AutoMapFileStore(path).save({ ...STATE, maps: [WAITING] });
+    expect((await new AutoMapFileStore(path).load()).maps).toEqual([cancelled, other]);
+  });
 });
 
 describe('parseAutoMapState', () => {
@@ -62,6 +88,14 @@ describe('parseAutoMapState', () => {
     expect(parsed.maps.map((entry) => [entry.mapNumber, entry.setting.enabled, entry.setting.tier])).toEqual([[5, true, 'auto'], [7, false, 'mid']]);
     expect(parsed.settings).toEqual({ cap: null, tierModels: {}, rater: { kind: 'logic' }, calibration: { kind: 'off' } });
     expect(parsed.notices).toEqual([NOTICE]);
+  });
+
+  it('drops a wait it cannot read, or on a map that is on or no longer resumes, which leaves the map as its setting says', () => {
+    const waits = (entry: unknown) => parseAutoMapState({ maps: [entry] }).maps[0]?.wait;
+    expect(waits(WAITING)).toEqual(WAITING.wait);
+    expect(waits({ ...WAITING, wait: { ...WAITING.wait, at: 'soon' } })).toBeNull();
+    expect(waits({ ...WAITING, setting: SETTING })).toBeNull();
+    expect(waits({ ...WAITING, setting: { ...WAITING.setting, resumeAfterLimits: false } })).toBeNull();
   });
 
   it('keeps one entry per map', () => {

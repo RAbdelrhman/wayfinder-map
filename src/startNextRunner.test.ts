@@ -302,6 +302,20 @@ describe('StartNextRunner', () => {
     expect(h.runner.snapshot()[0]?.status).toBe('done');
   });
 
+  it('knows which tickets the user handled by hand, and clears only the auto map batches a limit stopped', async () => {
+    const { runner, live } = harness();
+    live.count = 4;
+    runner.submit({ repo: 'octo/one', mapNumber: 5, cap: 4, items: [item(1)], auto: true });
+    runner.submit({ repo: 'octo/one', mapNumber: 5, cap: 4, items: [item(2)] });
+    const queued = runner.submit({ repo: 'octo/one', mapNumber: 5, cap: 4, items: [item(3)], auto: true });
+    runner.submit({ repo: 'octo/one', mapNumber: 6, cap: 4, items: [item(4)] });
+    await runner.tick();
+    runner.stop(queued.id);
+    expect(runner.handledByHand('Octo/One', 5)).toEqual([2, 3]);
+    runner.clearUsageStops('octo/one', 5);
+    expect(runner.snapshot()).toHaveLength(4);
+  });
+
   it('marks a failed or skipped start and carries on with the rest', async () => {
     const h = harness();
     h.outcomes.set(1, new Error('no model to use yet'));
@@ -508,6 +522,12 @@ describe('usage limit text', () => {
   it('keeps the first line and finds the reset time when there is one', () => {
     expect(parseUsageLimit('Usage limit reached. Resets at 4:00 PM.\nmore')).toEqual({ message: 'Usage limit reached. Resets at 4:00 PM.', resetsAt: '4:00 PM' });
     expect(parseUsageLimit('Usage limit reached (resets on Monday)')).toEqual({ message: 'Usage limit reached (resets on Monday)', resetsAt: 'Monday' });
+    expect(parseUsageLimit("You've hit your 5-hour limit · resets 5:50pm (America/New_York) · out of usage credits")).toEqual({
+      message: "You've hit your 5-hour limit · resets 5:50pm (America/New_York) · out of usage credits",
+      resetsAt: '5:50pm (America/New_York)',
+    });
+    expect(parseUsageLimit('Rate limit reached. Try again in 2 hours 5 minutes.').resetsAt).toBe('2 hours 5 minutes');
+    expect(parseUsageLimit('Codex usage limit reached. Send the message again once the limit resets.').resetsAt).toBeNull();
     expect(parseUsageLimit('Quota exceeded')).toEqual({ message: 'Quota exceeded', resetsAt: null });
   });
 });

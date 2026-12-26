@@ -6,7 +6,7 @@ import type { MapEvent } from './mapWatch.js';
 import type { Batch } from './startNextRunner.js';
 
 const ON_AT = '2026-10-01T10:00:00.000Z';
-const on: AutoMapSetting = { enabled: true, tier: 'auto', setUp: true, enabledAt: ON_AT };
+const on: AutoMapSetting = { enabled: true, tier: 'auto', setUp: true, enabledAt: ON_AT, resumeAfterLimits: false };
 
 function next(ticket: number, extra: Partial<MapEvent> = {}): MapEvent {
   return { type: 'ticket-next', from: 'blocked', ticket: { number: ticket, title: `Ticket ${String(ticket)}` }, id: ticket, repo: 'octo/one', mapNumber: 5, at: '2026-10-01T10:05:00.000Z', ...extra } as MapEvent;
@@ -29,7 +29,7 @@ function batch(extra: Partial<Batch> = {}): Batch {
 
 describe('auto map setting', () => {
   it('is off, set to Auto and not yet set up by default', () => {
-    expect(parseAutoMapSetting(undefined)).toEqual({ enabled: false, tier: 'auto', setUp: false, enabledAt: null });
+    expect(parseAutoMapSetting(undefined)).toEqual({ enabled: false, tier: 'auto', setUp: false, enabledAt: null, resumeAfterLimits: false });
     expect(DEFAULT_AUTO_MAP.enabled).toBe(false);
   });
 
@@ -102,8 +102,9 @@ describe('turning it on and off', () => {
   const now = new Date('2026-10-02T09:00:00.000Z');
 
   it('turning it on sets it up and stamps the moment, so only later events count', () => {
-    expect(turnedOn(DEFAULT_AUTO_MAP, now)).toEqual({ enabled: true, tier: 'auto', setUp: true, enabledAt: now.toISOString() });
-    expect(turnedOn(on, now, 'hard')).toEqual({ enabled: true, tier: 'hard', setUp: true, enabledAt: now.toISOString() });
+    expect(turnedOn(DEFAULT_AUTO_MAP, now)).toEqual({ enabled: true, tier: 'auto', setUp: true, enabledAt: now.toISOString(), resumeAfterLimits: false });
+    expect(turnedOn({ ...on, resumeAfterLimits: true }, now).resumeAfterLimits).toBe(true);
+    expect(turnedOn(on, now, 'hard')).toEqual({ enabled: true, tier: 'hard', setUp: true, enabledAt: now.toISOString(), resumeAfterLimits: false });
     expect(autoStartTickets([next(12)], turnedOn(DEFAULT_AUTO_MAP, now))).toEqual([]);
   });
 

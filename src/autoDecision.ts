@@ -21,7 +21,7 @@ const MAX_VERSION_LENGTH = 40;
 const MAX_EVENTS = 20;
 const OVERRIDES: readonly AutoOverride[] = ['tier', 'model', 'effort'];
 const RESULTS: readonly AutoResult[] = ['finished', 'failed', 'interrupted', 'pull-request', 'untracked'];
-const USAGE_LIMIT_PATTERN = /usage limit|rate.?limit|quota|limit (?:reached|exceeded)|too many requests|\b429\b/i;
+const USAGE_LIMIT_PATTERN = /usage limit|rate.?limit|quota|limit (?:reached|exceeded)|hit your [^.\n]{0,40}\blimit\b|too many requests|\b429\b/i;
 
 /** A tier with the model and effort it resolved to. Provider is the T3 provider instance, not an account. */
 export interface AutoPick {
