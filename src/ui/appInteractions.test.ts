@@ -664,7 +664,7 @@ describe('the canvas view through a resize and a refresh', () => {
     const window = new Window();
     vi.stubGlobal('HTMLElement', window.HTMLElement);
     const { document } = window;
-    document.body.innerHTML = '<div id="pointers"></div><button id="zoom-reset"></button><button id="zoom-fit"></button><div id="nodes"></div><div id="edges"></div>';
+    setTrustedHtml(document.body, '<div id="pointers"></div><button id="zoom-reset"></button><button id="zoom-fit"></button><div id="nodes"></div><div id="edges"></div>');
     const wrap = {
       clientWidth: 600, clientHeight: 400, scrollLeft: 0, scrollTop: 0, hidden: false,
       scrollTo(x: number, y: number) { wrap.scrollLeft = x; wrap.scrollTop = y; },

@@ -190,7 +190,7 @@ export function autoCardMetaHtml(note: string, waiting = false): string {
 
 /** The blue mark beside the map name while the auto map is on, or the amber one with a time while it waits for a usage limit. */
 export function autoMapMarkHtml(enabled: boolean, wait: AutoMapWaitView | null = null, now = new Date()): string {
-  if (wait !== null) return `<span class="c-automark is-waiting" title="A usage limit stopped auto map. It starts again by itself.">${icon(icons.CLOCK)}auto · ${escapeHtml(`${wait.known ? 'resumes' : 'next check'} ${waitTime(wait, now).label}`)}</span>`;
+  if (wait !== null) return `<span class="c-automark is-waiting" title="A usage limit stopped auto map. It starts again by itself.">${icon(icons.CLOCK)}auto<span class="c-automark-when">· ${escapeHtml(`${wait.known ? 'resumes' : 'next check'} ${waitTime(wait, now).label}`)}</span></span>`;
   return enabled ? `<span class="c-automark" title="${escapeHtml(AUTO_MAP_HINT)}">${icon(icons.BOLT)}auto</span>` : '';
 }
 

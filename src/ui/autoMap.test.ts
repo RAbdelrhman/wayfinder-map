@@ -284,8 +284,8 @@ describe('auto map markup', () => {
     const now = new Date(2026, 9, 1, 13, 20);
     const wait = { ...WAIT, at: new Date(2026, 9, 1, 16, 0).toISOString(), byHand: [12] };
     const time = new Date(wait.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    expect(autoMapMarkHtml(false, wait, now)).toContain(`auto · resumes ${time}`);
-    expect(autoMapMarkHtml(false, { ...wait, known: false }, now)).toContain(`auto · next check ${time}`);
+    expect(autoMapMarkHtml(false, wait, now)).toContain(`· resumes ${time}`);
+    expect(autoMapMarkHtml(false, { ...wait, known: false }, now)).toContain(`· next check ${time}`);
     expect(waitCardNote('frontier', 11, wait, now)).toBe(`auto map starts this at ${time}`);
     expect(waitCardNote('frontier', 11, { ...wait, known: false }, now)).toBe('waits for the usage limit');
     expect(waitCardNote('blocked', 11, wait, now)).toBeNull();

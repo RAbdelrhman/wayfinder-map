@@ -5592,9 +5592,21 @@ textarea.input {
   overflow: hidden;
 }
 
-.nav-map-scopes .scope .c-automark.is-waiting {
-  max-width: none;
-  white-space: nowrap;
+/* In a narrower topbar the waiting mark is as short as the ordinary one. The control beside the tabs still says when. */
+.c-automark-when {
+  display: none;
+}
+
+@container map-topbar (min-width: 1240px) {
+  .nav-map-scopes .scope .c-automark.is-waiting {
+    flex: none;
+    max-width: none;
+    white-space: nowrap;
+  }
+
+  .c-automark-when {
+    display: inline;
+  }
 }
 
 .nav-map-tabs .seg-label {

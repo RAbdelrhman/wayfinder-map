@@ -19,6 +19,7 @@ import type { HandOffUiState } from './handOffs.js';
 import * as icons from './icons.js';
 import { icon } from './icons.js';
 import { escapeHtml } from './markdown.js';
+import { clickedOutside } from './outsideClick.js';
 import { pushServerSettings } from './serverSettings.js';
 import { autoRater, calibrationMode, currentCatalog, findModel, liveChoice, loadCatalog, TIER_LABEL, TIERS, tierDefaults } from './models.js';
 import type { ModelChoice, Tier } from './models.js';
@@ -679,7 +680,7 @@ export function mountStartNext(options: StartNextOptions): StartNextSurface {
       trigger.focus();
     });
     document.addEventListener('click', (event) => {
-      if (panelOpen && event.target instanceof Node && !anchor.contains(event.target)) {
+      if (panelOpen && clickedOutside(event, anchor)) {
         panelOpen = false;
         render();
       }
