@@ -36,8 +36,10 @@ export interface AutoMapClientDeps {
   notices: (notices: readonly AutoMapNotice[]) => void;
   /** The server turned these maps off on a usage limit since the last answer. */
   turnedOff: (stops: readonly AutoMapStop[]) => void;
-  /** These maps were waiting for a limit at the last answer and run again now. */
+  /** The limit is gone: these maps were waiting for it, or trying one ticket, at the last answer and run as usual now. */
   resumed: (maps: ReadonlyArray<{ repo: string; mapNumber: number }>) => void;
+  /** Every map that runs as usual in this answer, so a notice that a limit stopped it is out of date. */
+  running: (maps: ReadonlyArray<{ repo: string; mapNumber: number }>) => void;
   /** The settings changed, so the menu, the map name and the cards repaint. */
   changed: () => void;
 }
@@ -46,6 +48,7 @@ export interface AutoMapClientDeps {
 export class AutoMapClient {
   private settings = new Map<string, AutoMapSetting>();
   private waits = new Map<string, AutoMapWaitView>();
+  private trying = new Set<string>();
   private readonly now: () => Date;
 
   constructor(private readonly deps: AutoMapClientDeps) {
@@ -148,11 +151,15 @@ export class AutoMapClient {
   private adopt(view: AutoMapView): void {
     const before = this.settings;
     const waited = this.waits;
+    const tried = this.trying;
     this.settings = new Map(view.maps.map((map) => [autoMapKey(map.repo, map.mapNumber), parseAutoMapSetting(map)]));
     this.waits = new Map(view.maps.flatMap((map) => (map.wait === null ? [] : [[autoMapKey(map.repo, map.mapNumber), map.wait] as const])));
-    const resumed = view.maps.filter((map) => map.enabled && waited.has(autoMapKey(map.repo, map.mapNumber)));
+    this.trying = new Set(view.maps.flatMap((map) => (map.trying ? [autoMapKey(map.repo, map.mapNumber)] : [])));
+    const running = view.maps.filter((map) => map.enabled && !map.trying);
+    const resumed = running.filter((map) => waited.has(autoMapKey(map.repo, map.mapNumber)) || tried.has(autoMapKey(map.repo, map.mapNumber)));
     const stops = view.maps.filter((map) => !map.enabled && map.stop !== null && map.wait === null && before.get(autoMapKey(map.repo, map.mapNumber))?.enabled === true);
     this.deps.notices(view.notices);
+    if (running.length > 0) this.deps.running(running);
     if (stops.length > 0) this.deps.turnedOff(stops);
     if (JSON.stringify([...before, ...waited]) !== JSON.stringify([...this.settings, ...this.waits])) this.deps.changed();
     if (resumed.length > 0) this.deps.resumed(resumed);

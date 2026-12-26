@@ -18,6 +18,8 @@ export interface AutoMapWait {
   at: string;
   /** Whether `at` is the provider's own reset time. */
   known: boolean;
+  /** Every provider instance whose limit stopped the map since it last ran, so all their threads continue. Empty when none was chosen. */
+  providers: string[];
   /** Tickets of a batch the user confirmed or stopped by hand. Resuming leaves them alone. */
   byHand: number[];
 }
@@ -33,6 +35,7 @@ export function parseAutoMapWait(value: unknown): AutoMapWait | null {
   if (!isTime(raw['since']) || !isTime(raw['at'])) return null;
   return {
     provider: typeof raw['provider'] === 'string' ? raw['provider'] : null,
+    providers: (Array.isArray(raw['providers']) ? raw['providers'] : [raw['provider']]).filter((id): id is string => typeof id === 'string'),
     since: raw['since'],
     at: raw['at'],
     known: raw['known'] === true,
@@ -50,7 +53,7 @@ export function waitFor(input: { provider: string | null; resetsAt: Date | null;
   const resets = input.resetsAt?.getTime() ?? 0;
   const justResumed = input.resumedAt != null && now - Date.parse(input.resumedAt) < RECHECK_MS;
   const known = resets > now && !(justResumed && resets < recheck);
-  return { provider: input.provider, since: input.now.toISOString(), at: new Date(known ? resets : recheck).toISOString(), known, byHand: [...input.byHand] };
+  return { provider: input.provider, providers: input.provider === null ? [] : [input.provider], since: input.now.toISOString(), at: new Date(known ? resets : recheck).toISOString(), known, byHand: [...input.byHand] };
 }
 
 /**
@@ -59,8 +62,9 @@ export function waitFor(input: { provider: string | null; resetsAt: Date | null;
  */
 export function mergeWaits(current: AutoMapWait, next: AutoMapWait): AutoMapWait {
   const byHand = [...new Set([...current.byHand, ...next.byHand])];
+  const providers = [...new Set([...current.providers, ...next.providers])];
   const takeNext = current.provider === next.provider ? next.known || !current.known : Date.parse(next.at) > Date.parse(current.at);
-  return { ...(takeNext ? next : current), byHand };
+  return { ...(takeNext ? next : current), byHand, providers };
 }
 
 export function waitIsDue(wait: AutoMapWait, now: Date): boolean {

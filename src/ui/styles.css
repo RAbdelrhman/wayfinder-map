@@ -7571,6 +7571,10 @@ textarea.input {
   color: var(--state-failed);
 }
 
+.batch-stop.is-resumed {
+  color: var(--accent-text);
+}
+
 .batch-stop p {
   display: grid;
   gap: 4px;

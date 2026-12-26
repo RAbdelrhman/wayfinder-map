@@ -10,7 +10,7 @@ import type { AutoMapEntry, AutoMapState } from './autoMapStore.js';
 const SETTING = { enabled: true, tier: 'hard' as const, setUp: true, enabledAt: '2026-10-01T10:00:00.000Z', resumeAfterLimits: false };
 const NOTICE = { id: 'automap:b1', kind: 'handOffError' as const, repo: 'octo/one', mapNumber: 5, mapTitle: 'Roadmap', ticketNumber: 11, ticketTitle: 'Ticket 11', createdAt: '2026-10-01T10:06:00.000Z' };
 const STATE: AutoMapState = {
-  maps: [{ repo: 'octo/one', mapNumber: 5, setting: SETTING, wait: null, resumedAt: null, updatedAt: '2026-10-01T10:00:00.000Z' }],
+  maps: [{ repo: 'octo/one', mapNumber: 5, setting: SETTING, wait: null, trial: null, resumedAt: null, updatedAt: '2026-10-01T10:00:00.000Z' }],
   settings: { cap: 6, tierModels: { hard: { instanceId: 'codex', model: 'gpt-5.6-sol' } }, rater: { kind: 'logic' }, calibration: { kind: 'off' } },
   notices: [NOTICE],
 };
@@ -19,7 +19,8 @@ const WAITING: AutoMapEntry = {
   repo: 'octo/one',
   mapNumber: 5,
   setting: { ...SETTING, enabled: false, resumeAfterLimits: true },
-  wait: { provider: 'codex', since: '2026-10-01T10:30:00.000Z', at: '2026-10-01T11:00:00.000Z', known: false, byHand: [12] },
+  wait: { provider: 'codex', providers: ['codex'], since: '2026-10-01T10:30:00.000Z', at: '2026-10-01T11:00:00.000Z', known: false, byHand: [12] },
+  trial: null,
   resumedAt: null,
   updatedAt: '2026-10-01T10:30:00.000Z',
 };

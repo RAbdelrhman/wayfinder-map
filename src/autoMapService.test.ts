@@ -916,7 +916,7 @@ describe('AutoMapService', () => {
       expect(h.wait()).toEqual({ at: at('13:00').toISOString(), known: true, byHand: [] });
       expect(h.service.setting('octo/one', 5).enabled).toBe(false);
       expect(h.watching.size).toBe(0);
-      expect(h.desktop.at(-1)?.body).toBe('Auto map is waiting for a usage limit: #11 Ticket 11');
+      expect(h.desktop.at(-1)?.body).toBe('A usage limit stopped auto map, which resumes by itself: #11 Ticket 11');
 
       await h.look('12:59');
       expect(h.submits).toEqual([]);
@@ -927,7 +927,7 @@ describe('AutoMapService', () => {
       expect(h.wait()).toBeNull();
       expect(h.service.setting('octo/one', 5).enabled).toBe(true);
       expect(h.watching.size).toBe(1);
-      expect(onResume).toHaveBeenCalledExactlyOnceWith('octo/one', 5);
+      expect(onResume).toHaveBeenCalledExactlyOnceWith('octo/one', 5, 'codex');
       // The old stop, reported late, does not stop it again.
       await h.service.usageStopped(limitedAt('1pm (UTC)'));
       expect(h.service.setting('octo/one', 5).enabled).toBe(true);
@@ -1076,13 +1076,16 @@ describe('AutoMapService', () => {
       expect(h.started()).toEqual([[11]]);
     });
 
-    it('settles for the 30-minute check when the map stays unreadable or is gone from its repository', async () => {
+    it('ends the wait of a map that is gone from its repository, once a second look agrees', async () => {
       const h = await resumable();
       await h.service.usageStopped(limitedAt('1 hour'));
       h.map.current = null;
       await h.look('11:05');
-      expect(h.wait()).toMatchObject({ at: at('11:35').toISOString(), known: false });
+      expect(h.wait()).not.toBeNull();
+      await h.look('11:06');
+      expect(h.wait()).toBeNull();
       expect(h.service.setting('octo/one', 5).enabled).toBe(false);
+      expect(h.submits).toEqual([]);
     });
 
     it("takes the reset time from the provider's own usage data when the error has none", async () => {

@@ -19,6 +19,8 @@ export interface AutoMapEntry {
   setting: AutoMapSetting;
   /** Set while a usage limit has it stopped and Resume after limits will start it again. The setting is off meanwhile. */
   wait: AutoMapWait | null;
+  /** Set from resuming until one ticket has shown that the limit really reset: the wait it resumed from. */
+  trial: AutoMapWait | null;
   /** When it last resumed after a limit, or null once the user turned it on or off since. */
   resumedAt: string | null;
   /** When this entry last changed. Two Wayfinder processes share the file, and the newer entry wins. */
@@ -79,7 +81,7 @@ function entryOf(value: unknown): AutoMapEntry | null {
   if (raw === null || repo === null || typeof mapNumber !== 'number' || !Number.isSafeInteger(mapNumber) || mapNumber <= 0) return null;
   const time = (key: string): string | null => (typeof raw[key] === 'string' && !Number.isNaN(Date.parse(raw[key])) ? raw[key] : null);
   const setting = parseAutoMapSetting(raw['setting']);
-  return { repo, mapNumber, setting, wait: setting.enabled || !setting.resumeAfterLimits ? null : parseAutoMapWait(raw['wait']), resumedAt: time('resumedAt'), updatedAt: time('updatedAt') ?? new Date(0).toISOString() };
+  return { repo, mapNumber, setting, wait: setting.enabled || !setting.resumeAfterLimits ? null : parseAutoMapWait(raw['wait']), trial: setting.enabled ? parseAutoMapWait(raw['trial']) : null, resumedAt: time('resumedAt'), updatedAt: time('updatedAt') ?? new Date(0).toISOString() };
 }
 
 function noticeOf(value: unknown): AutoMapNotice | null {

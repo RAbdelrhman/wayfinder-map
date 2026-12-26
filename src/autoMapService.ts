@@ -61,8 +61,12 @@ export interface AutoMapServiceDeps {
   usageReading?: (instanceId: string) => Promise<UsageReading | null>;
   /** A map's tickets the user confirmed or stopped by hand, which resuming leaves alone. */
   handledByHand?: (repo: string, mapNumber: number) => readonly number[];
-  /** The map resumed after a limit, so what the limit stopped is history. */
-  onResume?: (repo: string, mapNumber: number) => void;
+  /** The map resumes after a limit: what the limit stopped is history, and one ticket must now go first on this provider. */
+  onResume?: (repo: string, mapNumber: number, provider: string | null) => void;
+  /** The map was turned off while one ticket went first, so the others go back to next. */
+  onTrialEnd?: (repo: string, mapNumber: number) => void;
+  /** The map's tickets whose thread a limit of these providers stopped, to continue there. Throws while T3 Code cannot be read. */
+  toContinue?: (repo: string, map: WayfinderMap, providers: readonly string[]) => Promise<ContinuedTicket[]>;
   /**
    * At start-up, which of a repository's maps may be watched: archived ones may not. Without it every map
    * that is on is watched at once.
@@ -74,9 +78,17 @@ export interface AutoMapServiceDeps {
   waitCheckMs?: number;
 }
 
+/** A ticket a usage limit cut off: the hand-off whose thread takes it up again, and what it ran on. */
+export interface ContinuedTicket {
+  ticket: number;
+  handOffId: string;
+  tier: Tier;
+  model: ModelChoice | null;
+}
+
 /** What the page reads: every map's setting, the machine settings, and the notices to put in its inbox. */
 export interface AutoMapView {
-  maps: Array<{ repo: string; mapNumber: number; stop: UsageLimit | null; wait: Pick<AutoMapWait, 'at' | 'known' | 'byHand'> | null } & AutoMapSetting>;
+  maps: Array<{ repo: string; mapNumber: number; stop: UsageLimit | null; /** Resumed, with one ticket going first to see whether the limit is gone. */ trying: boolean; wait: Pick<AutoMapWait, 'at' | 'known' | 'byHand'> | null } & AutoMapSetting>;
   settings: AutoMapMachineSettings;
   notices: AutoMapNotice[];
 }
@@ -117,7 +129,7 @@ function desktopNotificationOf(notice: AutoMapNotice, waiting: boolean): Desktop
   return {
     kind: notice.kind,
     title: `${notice.repo} · Map #${String(notice.mapNumber)} ${notice.mapTitle}`,
-    body: notice.kind === 'unblocked' ? `Ready to start: ${ticket}` : `Auto map ${waiting ? 'is waiting for a usage limit' : 'turned off by a usage limit'}: ${ticket}`,
+    body: notice.kind === 'unblocked' ? `Ready to start: ${ticket}` : waiting ? `A usage limit stopped auto map, which resumes by itself: ${ticket}` : `Auto map turned off by a usage limit: ${ticket}`,
     repo: notice.repo,
     mapNumber: notice.mapNumber,
     ticketNumber: notice.ticketNumber,
@@ -144,6 +156,8 @@ export class AutoMapService {
   /** Maps whose wait is being ended right now, so two looks never resume one twice. */
   private readonly resuming = new Set<string>();
   private readonly failedReads = new Map<string, number>();
+  /** Maps the last look did not find in their repository. */
+  private readonly missing = new Set<string>();
   private persistTail: Promise<void> = Promise.resolve();
   private closed = false;
   private readonly now: () => Date;
@@ -164,7 +178,12 @@ export class AutoMapService {
     const state = await this.deps.store.load();
     this.settings = state.settings;
     this.notices = this.fresh(state.notices);
-    for (const entry of state.maps) this.entries.set(autoMapKey(entry.repo, entry.mapNumber), entry);
+    for (const entry of state.maps) {
+      const { trial } = entry;
+      this.entries.set(autoMapKey(entry.repo, entry.mapNumber), entry);
+      // The tickets that waited for the first one were only in memory, so the map waits again, and is due at once.
+      if (trial !== null && entry.setting.resumeAfterLimits) this.put({ ...entry, setting: turnedOff(entry.setting), trial: null, wait: { ...trial, ...this.dueNow() } });
+    }
     this.keepTime();
     const repos = new Set<string>();
     for (const entry of this.entries.values()) if (entry.setting.enabled) repos.add(entry.repo);
@@ -197,6 +216,7 @@ export class AutoMapService {
         mapNumber: entry.mapNumber,
         ...entry.setting,
         stop: this.limits.get(autoMapKey(entry.repo, entry.mapNumber)) ?? null,
+        trying: entry.trial !== null,
         wait: entry.wait === null ? null : { at: entry.wait.at, known: entry.wait.known, byHand: [...entry.wait.byHand] },
       })),
       settings: structuredClone(this.settings),
@@ -214,20 +234,25 @@ export class AutoMapService {
     const known = this.entries.get(id);
     const current = known?.setting ?? parseAutoMapSetting(undefined);
     let wait = known?.wait ?? null;
+    let trial = known?.trial ?? null;
     let resumedAt = known?.resumedAt ?? null;
     let next: AutoMapSetting;
     if (change.op === 'resume') {
-      if (known !== undefined && wait !== null) await this.turnBackOn(known, wait, null);
+      if (known !== undefined && wait !== null) await this.resumeNow(known, wait);
       return;
     }
     if (change.op === 'enable') {
       next = turnedOn(current, this.now(), change.tier, change.resumeAfterLimits);
+      // Saving the settings of a map that is trying one ticket keeps its trial, which must still count as this run's.
+      if (trial !== null) next = { ...next, enabledAt: current.enabledAt };
       this.limits.delete(id);
       wait = null;
       resumedAt = null;
     } else if (change.op === 'disable') {
       next = turnedOff(current);
+      if (trial !== null) this.deps.onTrialEnd?.(repo, mapNumber);
       wait = null;
+      trial = null;
       resumedAt = null;
     } else if (change.op === 'tier') {
       next = { ...current, tier: change.tier };
@@ -238,7 +263,7 @@ export class AutoMapService {
       if (known !== undefined) return;
       next = change.setting;
     }
-    const entry = this.put({ repo, mapNumber, setting: next, wait, resumedAt });
+    const entry = this.put({ repo, mapNumber, setting: next, wait, trial, resumedAt });
     if (next.enabled) {
       this.watch(entry);
       void this.deps.watcher.catchUp(repo).catch(() => undefined);
@@ -295,7 +320,25 @@ export class AutoMapService {
     );
   }
 
-  private async resumeIfReset(entry: AutoMapEntry, wait: AutoMapWait): Promise<void> {
+  private dueNow(): Pick<AutoMapWait, 'since' | 'at' | 'known'> {
+    const now = this.now().toISOString();
+    return { since: now, at: now, known: false };
+  }
+
+  /** Resume now, whatever the provider's reading says. While the map or T3 Code cannot be read it stays due, so the next look tries again. */
+  private async resumeNow(entry: AutoMapEntry, wait: AutoMapWait): Promise<void> {
+    const id = autoMapKey(entry.repo, entry.mapNumber);
+    if (this.resuming.has(id)) return;
+    this.resuming.add(id);
+    try {
+      const due = this.put({ ...entry, wait: { ...wait, ...this.dueNow() } });
+      await this.resumeIfReset(due, due.wait ?? wait, true);
+    } finally {
+      this.resuming.delete(id);
+    }
+  }
+
+  private async resumeIfReset(entry: AutoMapEntry, wait: AutoMapWait, asked = false): Promise<void> {
     const id = autoMapKey(entry.repo, entry.mapNumber);
     const same = (): boolean => !this.closed && this.entries.get(id) === entry;
     // Another Wayfinder process may have resumed or cancelled it already. Its newer word is the one that counts.
@@ -307,23 +350,33 @@ export class AutoMapService {
       this.keepTime();
       return;
     }
-    const limit = await this.limitNow(wait.provider);
+    const limit = asked ? undefined : await this.limitNow(wait.provider);
     if (!same()) return;
     if (limit !== undefined) {
       await this.putOff(entry, wait, limit);
       return;
     }
-    const map = await this.deps.loadMap(entry.repo, entry.mapNumber).catch(() => undefined);
+    let map = await this.deps.loadMap(entry.repo, entry.mapNumber).catch(() => undefined);
+    const over = map != null && (!map.open || map.settled !== null);
+    // Without T3 Code nothing can continue or start, which is no different from a map that cannot be read.
+    const threads = map == null || over ? [] : await (this.deps.toContinue?.(entry.repo, map, wait.providers) ?? Promise.resolve([])).catch(() => undefined);
+    if (threads === undefined) map = undefined;
     if (!same()) return;
     // Often just a computer that woke up without its network yet, so look again soon before settling for the slow check.
     const failed = map === undefined ? (this.failedReads.get(id) ?? 0) + 1 : 0;
     this.failedReads.set(id, failed);
     if (map === undefined && failed < FAILED_READS) return;
-    if (map === undefined || map === null) {
+    // One read without the map could be a bad read. Two in a row are a map that was deleted.
+    const gone = map === null && this.missing.has(id);
+    if (map === null) this.missing.add(id);
+    else this.missing.delete(id);
+    if (map === undefined) {
       this.failedReads.delete(id);
       await this.putOff(entry, wait, null);
-    } else if (!map.open || map.settled !== null) await this.endWait(entry);
-    else await this.turnBackOn(entry, wait, map);
+    } else if (gone || over) {
+      this.missing.delete(id);
+      await this.endWait(entry);
+    } else if (map !== null) await this.turnBackOn(entry, wait, map, threads ?? []);
   }
 
   /** The reset time of a limit this provider still shows, null when it gives no time, or undefined when it shows no limit. */
@@ -334,38 +387,75 @@ export class AutoMapService {
   }
 
   private async putOff(entry: AutoMapEntry, wait: AutoMapWait, resetsAt: Date | null): Promise<void> {
-    this.put({ ...entry, wait: waitFor({ provider: wait.provider, resetsAt, byHand: wait.byHand, now: this.now() }) });
+    this.put({ ...entry, wait: { ...waitFor({ provider: wait.provider, resetsAt, byHand: wait.byHand, now: this.now() }), providers: wait.providers } });
     await this.persist();
   }
 
-  /** The map was archived or closed, so its wait ends and the auto map stays off. */
+  /** The map was archived, closed or deleted, so its wait ends and the auto map stays off. */
   private async endWait(entry: AutoMapEntry): Promise<void> {
     this.put({ ...entry, wait: null, resumedAt: null });
     await this.persist();
   }
 
-  /** Resume: turn the map on again and start what is next, as turning it on does, but not what the user handled by hand. */
-  private async turnBackOn(entry: AutoMapEntry, wait: AutoMapWait, map: WayfinderMap | null): Promise<void> {
+  /**
+   * Resume: turn the map on again, continue the threads the limit stopped, then start what is next, but not what the
+   * user handled by hand. One ticket goes first, and the runner holds the rest until it shows that the limit is gone.
+   */
+  private async turnBackOn(entry: AutoMapEntry, wait: AutoMapWait, map: WayfinderMap, threads: readonly ContinuedTicket[]): Promise<void> {
     const { repo, mapNumber } = entry;
     const now = this.now();
     const byHand = new Set([...wait.byHand, ...(this.deps.handledByHand?.(repo, mapNumber) ?? [])]);
-    const resumed = this.put({ ...entry, setting: turnedOn(entry.setting, now), wait: null, resumedAt: now.toISOString() });
+    const resumed = this.put({ ...entry, setting: turnedOn(entry.setting, now), wait: null, trial: { ...wait, byHand: [...byHand] }, resumedAt: now.toISOString() });
     this.limits.delete(autoMapKey(repo, mapNumber));
-    this.deps.onResume?.(repo, mapNumber);
+    this.deps.onResume?.(repo, mapNumber, wait.provider);
     this.watch(resumed);
     void this.deps.watcher.catchUp(repo).catch(() => undefined);
-    void this.startAlreadyNext(repo, mapNumber, resumed.setting, map, byHand).catch(() => undefined);
+    const continued = threads.filter((thread) => !byHand.has(thread.ticket));
+    const except = new Set([...byHand, ...continued.map((thread) => thread.ticket)]);
+    const nothing = continued.length === 0 && !map.tickets.some((ticket) => ticket.state === 'frontier' && !except.has(ticket.number));
+    if (nothing) await this.trialPassed(repo, mapNumber);
+    else void this.startResumed(resumed, map, continued, except).catch(() => undefined);
     await this.persist();
   }
 
+  /** One batch with the threads to continue in front, so they get the slots before anything new. */
+  private async startResumed(entry: AutoMapEntry, map: WayfinderMap, continued: readonly ContinuedTicket[], except: ReadonlySet<number>): Promise<void> {
+    const { repo, mapNumber, setting } = entry;
+    const next = criticalFirst(map.tickets.filter((ticket) => ticket.state === 'frontier' && !except.has(ticket.number)), map.tickets).map((ticket) => ticket.number);
+    const fresh = next.length === 0 ? [] : await this.entriesFor(setting.tier, map, next);
+    // A tier change replaces the setting but keeps the map on; only turning it off, or on again, ends this.
+    const current = this.setting(repo, mapNumber);
+    if (this.closed || !current.enabled || current.enabledAt !== setting.enabledAt) return;
+    const threads = continued.map(({ ticket, handOffId, tier, model }) => ({ ticket, tier, model, continues: handOffId }));
+    const result = await this.deps
+      .submit(repo, { map: mapNumber, cap: normalizeCap(this.settings.cap), auto: true, tickets: [...threads, ...fresh] })
+      .catch((error: unknown) => ({ ok: false, error: (error as Error).message }));
+    const now = this.entries.get(autoMapKey(repo, mapNumber));
+    if (result.ok || this.closed || now?.trial == null) return;
+    // Nothing was taken on, so the map waits as before rather than sit idle.
+    this.deps.onTrialEnd?.(repo, mapNumber);
+    this.unwatch(autoMapKey(repo, mapNumber));
+    this.put({ ...now, setting: turnedOff(now.setting), trial: null, wait: { ...waitFor({ provider: now.trial.provider, resetsAt: null, byHand: now.trial.byHand, now: this.now() }), providers: now.trial.providers } });
+    await this.persistWithRetry();
+  }
+
+  /** The first ticket showed that the limit is gone, so the notice that it stopped the map is out of date. */
+  async trialPassed(repo: string, mapNumber: number): Promise<void> {
+    const entry = this.entries.get(autoMapKey(repo, mapNumber));
+    if (entry === undefined || entry.trial === null) return;
+    this.put({ ...entry, trial: null });
+    this.notices = this.notices.filter((notice) => !(notice.id.startsWith('automap:') && notice.repo.toLowerCase() === repo.toLowerCase() && notice.mapNumber === mapNumber));
+    await this.persistWithRetry();
+  }
+
   /** Turning a map on also starts what is next on it already: no event will ever say those tickets became next. */
-  private async startAlreadyNext(repo: string, mapNumber: number, setting: AutoMapSetting, read: WayfinderMap | null = null, except: ReadonlySet<number> = new Set()): Promise<void> {
+  private async startAlreadyNext(repo: string, mapNumber: number, setting: AutoMapSetting): Promise<void> {
     // A tier change replaces the setting but keeps the map on; only turning it off, or on again, ends this read.
     const stillOn = (): boolean => {
       const current = this.setting(repo, mapNumber);
       return current.enabled && current.enabledAt === setting.enabledAt;
     };
-    let map = read;
+    let map: WayfinderMap | null = null;
     for (let attempt = 0; map === null && attempt < READ_ATTEMPTS; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, this.deps.retryMs ?? RETRY_MS).unref());
       if (this.closed || !stillOn()) return;
@@ -374,7 +464,7 @@ export class AutoMapService {
     // The watcher drops a closed or settled map, so the auto map starts nothing on one either.
     if (map === null || !map.open || map.settled !== null || this.closed || !stillOn() || setting.enabledAt === null) return;
     for (const ticket of map.tickets) {
-      if (ticket.state !== 'frontier' || except.has(ticket.number)) continue;
+      if (ticket.state !== 'frontier') continue;
       this.take({ type: 'ticket-next', from: ticket.state, ticket: { number: ticket.number, title: ticket.title }, id: ticket.number, repo, mapNumber, at: setting.enabledAt });
     }
   }
@@ -443,24 +533,28 @@ export class AutoMapService {
     const item = batch.items.find((candidate) => candidate.ticketNumber === stop.ticketNumber) ?? batch.items[0];
     const now = this.now();
     const waits = entry.setting.resumeAfterLimits && this.deps.archived?.(batch.repo, batch.mapNumber) !== true;
-    const provider = item?.model?.instanceId ?? null;
+    const { trial } = entry;
+    const provider = item?.model?.instanceId ?? trial?.provider ?? null;
     const resetsAt = stop.resetsAt === null ? null : parseResetTime(stop.resetsAt, now);
-    const wait = waits ? waitFor({ provider, resetsAt, byHand, now, resumedAt: entry.resumedAt }) : null;
-    const saved = this.put({ ...entry, setting: turnedOff(entry.setting), wait: wait !== null && entry.wait !== null ? mergeWaits(entry.wait, wait) : wait });
+    // What the resumed map had yet to take up again is still to do after this limit.
+    const carried = (next: AutoMapWait): AutoMapWait => (trial === null ? next : { ...next, byHand: [...new Set([...trial.byHand, ...next.byHand])], providers: [...new Set([...trial.providers, ...next.providers])] });
+    const wait = waits ? carried(waitFor({ provider, resetsAt, byHand, now, resumedAt: entry.resumedAt })) : null;
+    const saved = this.put({ ...entry, trial: null, setting: turnedOff(entry.setting), wait: wait !== null && entry.wait !== null ? mergeWaits(entry.wait, wait) : wait });
     this.limits.set(id, { message: stop.message, resetsAt: stop.resetsAt });
     this.unwatch(id);
+    if (trial !== null && provider !== null) this.waitTogether(id, provider, resetsAt, { message: stop.message, resetsAt: stop.resetsAt });
     await this.persistWithRetry();
     if (wait !== null && resetsAt === null) {
       // The error did not say when, but the provider's own usage data may.
       const reset = await this.limitNow(provider);
       if (reset instanceof Date && !this.closed && this.entries.get(id) === saved) {
-        const better = waitFor({ provider, resetsAt: reset, byHand, now: this.now(), resumedAt: entry.resumedAt });
+        const better = carried(waitFor({ provider, resetsAt: reset, byHand, now: this.now(), resumedAt: entry.resumedAt }));
         this.put({ ...saved, wait: entry.wait === null ? better : mergeWaits(entry.wait, better) });
         await this.persistWithRetry();
       }
     }
-    // One notice for one stop, however many batches it took down.
-    if (this.closed || item === undefined || entry.wait !== null) return;
+    // One notice for one stop, however many batches it took down and however many checks find the limit still there.
+    if (this.closed || item === undefined || entry.wait !== null || (trial !== null && wait !== null)) return;
     const map = await this.deps.loadMap(batch.repo, batch.mapNumber).catch(() => null);
     if (this.closed) return;
     await this.publish({
@@ -473,6 +567,23 @@ export class AutoMapService {
       ticketTitle: item.title,
       createdAt: this.now().toISOString(),
     }, () => true, wait !== null);
+  }
+
+  /**
+   * One ticket went first for every map that resumed on this provider, and hit the limit. They all wait again, and a
+   * map still waiting without a known time joins them, so they share the next check too.
+   */
+  private waitTogether(except: string, provider: string, resetsAt: Date | null, limit: UsageLimit): void {
+    for (const [id, entry] of this.entries) {
+      const before = entry.trial?.provider === provider ? entry.trial : entry.wait?.provider === provider && !entry.wait.known ? entry.wait : null;
+      // One that is resuming right now is about to try a ticket of its own.
+      if (id === except || before === null || (entry.trial === null && this.resuming.has(id))) continue;
+      const waits = entry.setting.resumeAfterLimits;
+      const wait = waits ? { ...waitFor({ provider, resetsAt, byHand: before.byHand, now: this.now(), resumedAt: entry.resumedAt }), providers: before.providers } : null;
+      this.put({ ...entry, setting: turnedOff(entry.setting), trial: null, wait });
+      this.limits.set(id, limit);
+      this.unwatch(id);
+    }
   }
 
   /**
@@ -552,6 +663,8 @@ export class AutoMapService {
         if (result.ok) return;
       }
     }
+    // A map waiting for a usage limit starts these itself once it resumes, so they need nobody.
+    if (this.entries.get(autoMapKey(batch.repo, batch.mapNumber))?.wait != null) return;
     if (this.closed || archived()) return;
     // The ticket goes back to the ordinary "ready" notification, so a start that failed is not silent.
     const errors: unknown[] = [];

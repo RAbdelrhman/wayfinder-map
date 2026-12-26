@@ -497,10 +497,15 @@ const autoMaps = new AutoMapClient({
     }
   },
   resumed: (maps) => {
-    // Its batch is submitted once the server has read the map, so look again until it is there to poll.
-    for (const delay of [0, 3_000, 10_000]) window.setTimeout(() => void startNext.refresh(), delay);
-    toast(`Auto map resumed on ${maps.map((map) => `#${String(map.mapNumber)}`).join(', ')}.`);
+    const shown = currentMap()?.number;
+    const here = snapshot !== null && maps.some((map) => map.repo.toLowerCase() === snapshot?.repo.toLowerCase() && map.mapNumber === shown);
+    // Read the batch first, so the message names what really continued.
+    void startNext.refresh().then(() => {
+      const words = here ? startNext.resumedWords() : '';
+      toast(`Auto map resumed on ${maps.map((map) => `#${String(map.mapNumber)}`).join(', ')}.${words === '' ? '' : ` ${words}`}`, 12_000);
+    });
   },
+  running: (maps) => void notificationInbox.resolveAutoMapStops(maps),
   changed: () => {
     // A limit can stop a batch after its queue drained, when nothing polls the batches any more.
     void startNext.refresh();

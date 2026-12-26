@@ -95,7 +95,7 @@ export interface BatchView {
   running: number;
   queued: number;
   failed: number;
-  /** Queued tickets a stop sent back to next. */
+  /** Queued tickets a stop sent back to next, or left for the next resume. */
   back: number;
   /** Tickets the batch actually tried: everything but the skipped. */
   total: number;
@@ -129,11 +129,11 @@ export function batchView(batch: Batch, handOffs: readonly HandOffStatusDto[]): 
         return { item, word: presentation.label, tone: TONE_OF[presentation.state] };
       }
       case 'failed':
-        return { item, word: 'Could not start', tone: 'failed' };
+        return { item, word: item.continues === undefined ? 'Could not start' : 'Could not continue', tone: 'failed' };
       case 'skipped':
         return { item, word: 'Skipped', tone: 'skipped' };
       case 'back-to-next':
-        return { item, word: 'Back to next', tone: 'back' };
+        return { item, word: item.continues === undefined ? 'Back to next' : 'Not continued', tone: 'back' };
     }
   });
   const count = (...tones: BatchTone[]): number => items.filter((view) => tones.includes(view.tone)).length;
@@ -149,14 +149,47 @@ export function batchView(batch: Batch, handOffs: readonly HandOffStatusDto[]): 
   };
 }
 
-/** The batch the topbar shows for a map: one still running, or one a usage limit stopped until it is dismissed. */
+/**
+ * The batch the topbar shows for a map: one still running, one a usage limit stopped, or one that could not continue a
+ * ticket after a limit. The last two stay until they are dismissed.
+ */
 export function visibleBatch(batches: readonly Batch[], repo: string, mapNumber: number): Batch | undefined {
-  return batches.find(
-    (batch) =>
-      batch.repo.toLowerCase() === repo.toLowerCase() &&
-      batch.mapNumber === mapNumber &&
-      (batch.status === 'running' || (batch.status === 'stopped' && batch.stop?.kind === 'usage-limit')),
-  );
+  const own = batches.filter((batch) => batch.repo.toLowerCase() === repo.toLowerCase() && batch.mapNumber === mapNumber);
+  return own.find((batch) => batch.status === 'running' || (batch.status === 'stopped' && batch.stop?.kind === 'usage-limit')) ?? own.find((batch) => batch.status === 'done' && notContinued(batch).length > 0);
+}
+
+function notContinued(batch: Batch): BatchItem[] {
+  return batch.items.filter((item) => item.continues !== undefined && item.status === 'failed');
+}
+
+function numbers(items: readonly BatchItem[]): string {
+  return list(items.map((item) => `#${String(item.ticketNumber)}`));
+}
+
+/** What a map that resumed after a usage limit took up again so far, and what it could not. Empty for any other batch. */
+export function resumedWords(batch: Batch): string {
+  if (batch.trial === undefined) return '';
+  const threads = batch.items.filter((item) => item.continues !== undefined);
+  const continued = threads.filter((item) => item.status === 'started');
+  const next = threads.filter((item) => item.status === 'queued' || item.status === 'starting');
+  const started = batch.items.filter((item) => item.continues === undefined && item.status === 'started');
+  const failed = notContinued(batch);
+  return [
+    continued.length === 0 ? '' : `Continued ${numbers(continued)}.`,
+    started.length === 0 ? '' : `Started ${numbers(started)}.`,
+    next.length === 0 ? '' : `Still to continue: ${numbers(next)}.`,
+    failed.length === 0 ? '' : `Could not continue ${numbers(failed)}.`,
+  ].filter((words) => words !== '').join(' ');
+}
+
+/** The line above a resumed batch: one ticket going first, or what continued. */
+function resumedHtml(batch: Batch): string {
+  if (batch.trial === undefined || batch.stop?.kind === 'usage-limit') return '';
+  const first = batch.items.find((item) => item.status === 'started' || item.status === 'starting');
+  const words = batch.trial === 'trying' ? `${first === undefined ? 'One ticket' : `#${String(first.ticketNumber)}`} goes first, to see whether the usage limit has reset. The rest wait for it.` : resumedWords(batch);
+  const failed = notContinued(batch);
+  const more = batch.trial === 'trying' && failed.length > 0 ? ` Could not continue ${numbers(failed)}.` : '';
+  return words === '' ? '' : `<div class="batch-stop is-resumed" role="status">${icon(batch.trial === 'trying' ? icons.CLOCK : icons.BOLT)}<p><span class="batch-why"><b>${batch.trial === 'trying' ? 'Checking the limit.' : 'Auto map resumed.'}</b></span><span>${escapeHtml(words + more)}</span></p></div>`;
 }
 
 /**
@@ -202,6 +235,7 @@ function ticketLabel(item: BatchItem): string {
 
 /** The topbar control's label: "2 running · 3 queued", or the stop. */
 export function batchTriggerLabel(view: BatchView): string {
+  if (view.batch.status === 'done') return `${String(notContinued(view.batch).length)} not continued`;
   return view.usageLimit ? 'Stopped: usage limit' : `${String(view.running)} running · ${String(view.queued)} queued`;
 }
 
@@ -212,7 +246,7 @@ function bar(view: BatchView): string {
 }
 
 export function batchTriggerHtml(view: BatchView): string {
-  return `${view.usageLimit ? icon(icons.ALERT) : bar(view)}<span>${escapeHtml(batchTriggerLabel(view))}</span>`;
+  return `${view.usageLimit || view.batch.status === 'done' ? icon(icons.ALERT) : bar(view)}<span>${escapeHtml(batchTriggerLabel(view))}</span>`;
 }
 
 /** The topbar control's label while the map waits for a usage limit: "Resumes 4:00 PM" or "Next check 1:50 PM". */
@@ -227,15 +261,15 @@ export function waitTriggerHtml(wait: AutoMapWaitView, now: Date): string {
 /** The list the topbar control opens while the map waits: what the limit stopped, when it resumes, and the two ways out. */
 export function waitPanelHtml(view: BatchView | null, wait: AutoMapWaitView, now: Date): string {
   const time = waitTime(wait, now);
-  const line = wait.known ? `Auto map resumes ${time.phrase}, when the limit resets.` : `The limit didn’t say when it resets. Auto map checks every 30 minutes. Next check ${time.label}.`;
+  const line = wait.known ? `Auto map resumes ${time.phrase}, when the limit resets.` : `Reset time unknown. Auto map checks every 30 minutes. Next check ${time.label}.`;
   return `<div class="batch-stop is-waiting" role="status">${icon(icons.CLOCK)}<p><span class="batch-why">${view === null ? '<b>Usage limit reached.</b>' : usageStopWords(view)}</span><span>${escapeHtml(line)}</span></p></div>${view === null ? '' : batchRowsHtml(view)}<div class="batch-actions"><button type="button" class="ghost" id="auto-wait-off" data-batch-action="auto-off">Turn off auto map</button><button type="button" class="primary" id="auto-wait-resume" data-batch-action="resume">${icon(icons.REFRESH)}Resume now</button></div>`;
 }
 
 /** The list the topbar control opens: one row per ticket, then Stop the queue, or what a usage limit did. */
 export function batchPanelHtml(view: BatchView): string {
   const { stop } = view.batch;
-  let notice = '';
-  let actions = `<button type="button" class="ghost" data-batch-action="stop">Stop the queue</button>`;
+  let notice = resumedHtml(view.batch);
+  let actions = view.batch.status === 'done' ? `<button type="button" class="ghost" data-batch-action="dismiss">Dismiss</button>` : `<button type="button" class="ghost" data-batch-action="stop">Stop the queue</button>`;
   if (stop?.kind === 'usage-limit') {
     notice = `<div class="batch-stop" role="status">${icon(icons.ALERT)}<p><span class="batch-why">${usageStopWords(view)}</span>${stop.resetsAt === null ? '' : `<span>Resets ${escapeHtml(stop.resetsAt)}.</span>`}</p></div>`;
     actions = `<button type="button" class="ghost" data-batch-action="dismiss">Dismiss</button><button type="button" class="primary" data-batch-action="again">${icon(icons.REFRESH)}Start again…</button>`;
@@ -258,16 +292,19 @@ function usageStopWords(view: BatchView): string {
   const { stop } = view.batch;
   if (stop?.kind !== 'usage-limit') return '';
   const still = view.items.filter(({ tone }) => tone === 'working' || tone === 'starting' || tone === 'needs-you').map(({ item }) => `#${String(item.ticketNumber)}`);
-  const back = view.items.filter(({ tone }) => tone === 'back').map(({ item }) => `#${String(item.ticketNumber)}`);
+  const back = view.items.filter(({ item, tone }) => tone === 'back' && item.continues === undefined).map(({ item }) => `#${String(item.ticketNumber)}`);
+  const later = view.items.filter(({ item, tone }) => tone === 'back' && item.continues !== undefined).map(({ item }) => item);
+  const where = view.items.some(({ item }) => item.ticketNumber === stop.ticketNumber) ? `The batch stopped at #${String(stop.ticketNumber)}.` : 'A ticket on another map hit it first.';
   return [
-    `<b>${escapeHtml(/[.!?]$/.test(stop.message) ? stop.message : `${stop.message}.`)}</b> The batch stopped at #${String(stop.ticketNumber)}.`,
+    `<b>${escapeHtml(/[.!?]$/.test(stop.message) ? stop.message : `${stop.message}.`)}</b> ${where}`,
     still.length === 0 ? '' : ` ${escapeHtml(list(still))} ${still.length === 1 ? 'is' : 'are'} still running.`,
     back.length === 0 ? '' : ` ${escapeHtml(list(back))} went back to next.`,
+    later.length === 0 ? '' : ` ${escapeHtml(numbers(later))} ${later.length === 1 ? 'has' : 'have'} not continued yet.`,
   ].join('');
 }
 
-function list(numbers: readonly string[]): string {
-  return numbers.length < 2 ? numbers.join('') : `${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1) ?? ''}`;
+function list(names: readonly string[]): string {
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
 }
 
 /* ---------- confirm list ---------- */
@@ -412,6 +449,8 @@ export interface StartNextSurface {
   autoEntries(context: { repo: string; map: WayfinderMap }, ticketNumbers: readonly number[]): Promise<Map<number, ReturnType<typeof startRequestEntry>>>;
   /** Read the server's batches now, e.g. after the auto map submitted one. */
   refresh(): Promise<void>;
+  /** What the map on screen took up again after a usage limit, as last read. */
+  resumedWords(): string;
   /** Repaint the topbar control after hand-off records changed. */
   render(): void;
 }
@@ -423,6 +462,7 @@ export function mountStartNext(options: StartNextOptions): StartNextSurface {
   let auto: AutoState = NO_AUTO;
   let timer: number | undefined;
   let signature = '';
+  let failedToContinue: string[] = [];
 
   const anchor = document.getElementById('batch-anchor');
   const trigger = document.getElementById('batch-trigger');
@@ -488,8 +528,17 @@ export function mountStartNext(options: StartNextOptions): StartNextSurface {
 
   const apply = (next: Batch[]): void => {
     batches = next;
-    const key = JSON.stringify(next.map((batch) => [batch.id, batch.status, batch.items.map((item) => [item.status, item.handOffId])]));
+    const key = JSON.stringify(next.map((batch) => [batch.id, batch.status, batch.trial, batch.items.map((item) => [item.status, item.handOffId])]));
     const changed = key !== signature;
+    // A ticket that could not continue once the rest did is news, unless the page only just loaded.
+    const known = new Set(failedToContinue);
+    failedToContinue = next.flatMap((batch) => notContinued(batch).map((item) => `${batch.id}:${String(item.ticketNumber)}`));
+    if (signature !== '') {
+      for (const batch of next) {
+        const failed = notContinued(batch).filter((item) => !known.has(`${batch.id}:${String(item.ticketNumber)}`));
+        if (failed.length > 0) options.toast(`Could not continue ${numbers(failed)}. ${failed.length === 1 ? `${failed[0]?.reason ?? ''} ` : ''}Try again from the ticket.`, 15_000);
+      }
+    }
     signature = key;
     if (changed) options.onChange();
     render();
@@ -509,7 +558,8 @@ export function mountStartNext(options: StartNextOptions): StartNextSurface {
 
   function schedule(): void {
     window.clearTimeout(timer);
-    if (batches.some((batch) => batch.status === 'running')) timer = window.setTimeout(() => void refresh(), POLL_MS);
+    // A trial of a batch with nothing left to start still has news to come.
+    if (batches.some((batch) => batch.status === 'running' || (batch.status === 'done' && batch.trial === 'trying'))) timer = window.setTimeout(() => void refresh(), POLL_MS);
   }
 
   const post = async (path: string, payload: unknown): Promise<{ ok: boolean; body: Record<string, unknown> }> => {
@@ -736,6 +786,11 @@ export function mountStartNext(options: StartNextOptions): StartNextSurface {
     },
     batches: () => batches,
     refresh,
+    resumedWords: () => {
+      const context = options.context();
+      const batch = context === null ? undefined : batches.find((candidate) => candidate.auto && candidate.trial !== undefined && candidate.repo.toLowerCase() === context.repo.toLowerCase() && candidate.mapNumber === context.map.number);
+      return batch === undefined ? '' : resumedWords(batch);
+    },
     render,
   };
 }

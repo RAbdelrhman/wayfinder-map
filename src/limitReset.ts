@@ -50,7 +50,7 @@ export function parseResetTime(text: string, now: Date, localZone = Intl.DateTim
   if (/^\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)) return usable(Date.parse(trimmed));
 
   const zoned = /^(.*?)\s*(?:\(([A-Za-z0-9_+\-/]+)\)|\b(UTC|GMT))$/i.exec(trimmed);
-  const words = (zoned?.[1] ?? trimmed).trim().toLowerCase();
+  const words = (zoned?.[1] ?? trimmed).trim().toLowerCase().replace(/(\d\s*)([ap])\.\s?m\b\.?/, '$1$2m');
   const relative = RELATIVE.exec(words)?.[1];
   if (relative !== undefined) {
     let total = 0;

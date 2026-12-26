@@ -20,7 +20,7 @@ function view(maps: AutoMapView['maps'] = [], notices: AutoMapNotice[] = []): Au
 }
 
 function entry(extra: Partial<AutoMapView['maps'][number]> = {}): AutoMapView['maps'][number] {
-  return { repo: 'octo/one', mapNumber: 5, stop: null, wait: null, ...ON, ...extra };
+  return { repo: 'octo/one', mapNumber: 5, stop: null, trying: false, wait: null, ...ON, ...extra };
 }
 
 function memoryStorage(initial: Record<string, string> = {}): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
@@ -45,6 +45,7 @@ function harness(extra: Partial<AutoMapClientDeps> = {}) {
     notices: (items) => notices.push([...items]),
     turnedOff: (stops) => turnedOff.push([...stops]),
     resumed: (maps) => resumed.push(maps.map((map) => map.mapNumber)),
+    running: () => undefined,
     changed,
     ...extra,
   });
