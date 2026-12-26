@@ -58,6 +58,7 @@ describe('tables', () => {
     expect(drawn(`a ${one('b')} c ${one('d')} e\nf`)).toEqual(['a ', [[['b']]], ' c ', [[['d']]], ' e', 'f']);
     expect(drawn(`${one('a ` b')}${one('c')} \``)).toEqual([[[['a ` b']]], [[['c']]], ' `']);
     expect(drawn(`${one('a\n')}\`${one('b')}\` ${one('c')}`)).toEqual([[[['a']]], `\`${one('b')}\` `, [[['c']]]]);
+    expect(drawn(`${one('a')}\`\`\`\n# b\n\`\`\`\n# c`)).toEqual([[[['a']]], '# b', 'c']);
     expect(drawn(`${one('a')} b | c\n|---|---|\n| d | e |`)).toEqual([[[['a']]], [[['d'], ['e']]]]);
   });
 

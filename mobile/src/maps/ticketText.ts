@@ -450,6 +450,7 @@ export function ticketText(source: string): { blocks: Block[]; images: TicketIma
         at = end + 1;
         continue;
       }
+      if (FENCE.test(text)) continue;
     }
 
     const under = text.includes('|') && end < body.length ? columns(body.slice(end + 1, lineEnd(end + 1))) : 0;
