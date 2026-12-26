@@ -526,7 +526,8 @@ export function mountStartNext(options: StartNextOptions): StartNextSurface {
     restoreFocus();
   };
 
-  const apply = (next: Batch[]): void => {
+  /** Returns whether anything changed. */
+  const apply = (next: Batch[]): boolean => {
     batches = next;
     const key = JSON.stringify(next.map((batch) => [batch.id, batch.status, batch.trial, batch.items.map((item) => [item.status, item.handOffId])]));
     const changed = key !== signature;
@@ -543,14 +544,16 @@ export function mountStartNext(options: StartNextOptions): StartNextSurface {
     if (changed) options.onChange();
     render();
     schedule();
+    return changed;
   };
 
   const refresh = async (): Promise<void> => {
     try {
       const response = await fetch('/api/start-next');
       if (!response.ok) return;
-      apply(((await response.json()) as { batches: Batch[] }).batches);
-      if (batches.some((batch) => batch.status === 'running')) void options.refreshHandOffs();
+      const changed = apply(((await response.json()) as { batches: Batch[] }).batches);
+      // A thread that just continued still reads as failed here, even when its start was the batch's last.
+      if (changed || batches.some((batch) => batch.status === 'running')) void options.refreshHandOffs();
     } catch {
       // The next poll tries again.
     }
