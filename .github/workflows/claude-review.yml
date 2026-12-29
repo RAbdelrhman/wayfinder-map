@@ -125,3 +125,4 @@ jobs:
             Post that comment even when there is nothing to report.
           claude_args: |
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
+            --model claude-sonnet-5-5
